@@ -139,16 +139,18 @@ export function PortfolioStrip() {
       >
         <UsdValue value={claimable} tone="lime" />
         {nextUpdate && <span className="num text-[11px] text-amber">{nextUpdate}</span>}
-        {summaries &&
-          campaigns.data &&
-          rewardChains.map((chainId) => (
-            <ClaimAllButton
-              key={chainId}
-              rewardChainId={chainId}
-              campaigns={campaigns.data.data}
-              summaries={summaries}
-            />
-          ))}
+        <div className="flex min-h-9 flex-col justify-center gap-2">
+          {summaries &&
+            campaigns.data &&
+            rewardChains.map((chainId) => (
+              <ClaimAllButton
+                key={chainId}
+                rewardChainId={chainId}
+                campaigns={campaigns.data.data}
+                summaries={summaries}
+              />
+            ))}
+        </div>
       </Cell>
     </section>
   );

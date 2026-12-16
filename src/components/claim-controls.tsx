@@ -2,12 +2,12 @@
 
 import type { Campaign, Claimability, TbiClaimAllSimulationResult } from "@boostxyz/tbi-sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { Hex, WalletClient } from "viem";
 import { useConfig, useConnection } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
 import { campaignKey } from "@/lib/campaigns";
-import { asAppChainId, explorerUrl } from "@/lib/chains";
+import { asAppChainId } from "@/lib/chains";
 import { type ClaimLine, claimMutationKey, refreshRewards, type SentClaim } from "@/lib/claims";
 import { formatToken, unixToDate } from "@/lib/format";
 import type { CampaignRewardSummary } from "@/lib/queries";
@@ -15,7 +15,7 @@ import type { RewardGroup } from "@/lib/reward-groups";
 import { tbi } from "@/lib/tbi";
 import { useOnChain } from "@/lib/use-on-chain";
 import { ActionError } from "./action-error";
-import { Button, ExternalLink } from "./ui";
+import { Button } from "./ui";
 
 const timeOfDay = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const dayAndTime = new Intl.DateTimeFormat(undefined, {
@@ -44,27 +44,22 @@ function Reason({ children }: { children: ReactNode }) {
   return <p className="text-[12px] text-muted">{children}</p>;
 }
 
-/** What a confirmed claim paid, with a link to the transaction. */
+/** What a confirmed claim paid. The transaction is linked from the claim history. */
 function Claimed({ claim }: { claim: SentClaim }) {
   const token = claim.lines[0]?.token;
   const oneToken = !!token && claim.lines.every((line) => line.token.address === token.address);
   const total = claim.lines.reduce((sum, line) => sum + line.amount, 0n);
-  const link = explorerUrl(claim.chainId, "tx", claim.hash);
   return (
-    <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
-      <span className="text-lime">
-        ✓ Claimed{oneToken ? ` ${formatToken(total, token.decimals)} ${token.symbol}` : ""}
-      </span>
-      {link && (
-        <ExternalLink href={link} className="text-[11px] text-dim">
-          View ↗
-        </ExternalLink>
-      )}
+    <p className="text-[12px] text-lime">
+      ✓ Claimed{oneToken ? ` ${formatToken(total, token.decimals)} ${token.symbol}` : ""}
     </p>
   );
 }
 
 type ClaimStep = "switch" | "check" | "sign" | "confirm";
+
+/** How long "✓ Claimed" shows before the spot goes back to its usual state. */
+const CLAIMED_NOTE_MS = 6_000;
 
 const STEP_LABEL: Record<ClaimStep, string> = {
   switch: "Switching network…",
@@ -97,6 +92,12 @@ function useClaimFlow(rewardChainId: number) {
   const { address } = useConnection();
   const { needsSwitch, walletClient } = useOnChain(rewardChainId);
   const [step, setStep] = useState<ClaimStep>("check");
+  const [justClaimed, setJustClaimed] = useState<SentClaim | null>(null);
+  useEffect(() => {
+    if (!justClaimed) return;
+    const timer = setTimeout(() => setJustClaimed(null), CLAIMED_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [justClaimed]);
   const mutation = useMutation({
     mutationKey: claimMutationKey(address),
     gcTime: 30 * 60_000,
@@ -115,13 +116,16 @@ function useClaimFlow(rewardChainId: number) {
       if (receipt.status !== "success") throw new Error("The claim failed on-chain.");
       return { chainId: rewardChainId, hash, lines: preview.lines, confirmedAt: Date.now() };
     },
-    onSuccess: () => refreshRewards(queryClient),
+    onSuccess: (claim) => {
+      setJustClaimed(claim);
+      refreshRewards(queryClient);
+    },
   });
   return {
     run: mutation.mutate,
     busy: mutation.isPending ? STEP_LABEL[step] : null,
     error: mutation.error,
-    claimed: mutation.data,
+    claimed: justClaimed,
   };
 }
 

@@ -84,7 +84,7 @@ function RewardRow({
       <Cell label="Claimed">
         <Amount raw={group.claimed} usd={group.claimedUsd} token={group.token} />
       </Cell>
-      <div className="col-span-2 md:col-span-1">
+      <div className="col-span-2 flex min-h-7 flex-col justify-center md:col-span-1">
         <ClaimButton group={group} claimable={claimable} summaries={summaries} readOnly={readOnly} />
       </div>
     </div>
@@ -203,16 +203,18 @@ export function RewardsDashboard({ watch }: { watch?: Address }) {
           ) : (
             <Skeleton className="h-8 w-32" />
           )}
-          {loaded &&
-            rewardChains.map((chainId) => (
-              <ClaimAllButton
-                key={chainId}
-                rewardChainId={chainId}
-                campaigns={shown}
-                summaries={summaries}
-                readOnly={readOnly}
-              />
-            ))}
+          <div className="flex min-h-9 flex-col justify-center gap-2">
+            {loaded &&
+              rewardChains.map((chainId) => (
+                <ClaimAllButton
+                  key={chainId}
+                  rewardChainId={chainId}
+                  campaigns={shown}
+                  summaries={summaries}
+                  readOnly={readOnly}
+                />
+              ))}
+          </div>
         </div>
         <div className="flex flex-col gap-2 bg-ink px-4 py-4">
           <span className="label">Pending</span>
