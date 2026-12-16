@@ -1,0 +1,33 @@
+import type { Metadata } from "next";
+import { IBM_Plex_Sans, JetBrains_Mono, Unbounded } from "next/font/google";
+import { headers } from "next/headers";
+import type { ReactNode } from "react";
+import { cookieToInitialState } from "wagmi";
+import { SiteHeader } from "@/components/site-header";
+import { getWagmiConfig } from "@/lib/wagmi";
+import { Providers } from "./providers";
+import "./globals.css";
+
+const display = Unbounded({ subsets: ["latin"], weight: ["500", "700", "800"], variable: "--font-unbounded" });
+const sans = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-plex-sans" });
+const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-jetbrains-mono" });
+
+export const metadata: Metadata = {
+  title: { default: "Vaults", template: "%s · Vaults" },
+  description: "Vaults on Base with extra rewards for holders.",
+};
+
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const initialState = cookieToInitialState(getWagmiConfig(), (await headers()).get("cookie"));
+
+  return (
+    <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`}>
+      <body className="min-h-dvh">
+        <Providers initialState={initialState}>
+          <SiteHeader />
+          <main className="mx-auto w-full max-w-[1180px] px-4 pt-8 pb-24 sm:px-6">{children}</main>
+        </Providers>
+      </body>
+    </html>
+  );
+}

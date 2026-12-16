@@ -1,0 +1,422 @@
+"use client";
+
+import type { Campaign } from "@boostxyz/tbi-sdk";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useState } from "react";
+import { type Address, formatUnits, type Hex } from "viem";
+import {
+  useConnection,
+  useReadContract,
+  useSimulateContract,
+  useWaitForTransactionReceipt,
+  useWriteContract,
+} from "wagmi";
+import type { VaultDefinition } from "@/config";
+import { erc20Abi, erc4626Abi } from "@/lib/abi";
+import { chainName } from "@/lib/chains";
+import { describeError } from "@/lib/errors";
+import { DASH, formatToken } from "@/lib/format";
+import type { TrackedTx } from "@/lib/queries";
+import type { useVaultPosition, VaultMeta } from "@/lib/vault-reads";
+import { AmountInput, parseAmount } from "./amount-input";
+import { NetworkGate } from "./network-gate";
+import { TxTracker } from "./tx-tracker";
+import { Button, cx, ErrorNote, ExternalLink, Note, Skeleton } from "./ui";
+
+type Position = ReturnType<typeof useVaultPosition>;
+
+export function PositionPanel({
+  vault,
+  meta,
+  position,
+  campaign,
+}: {
+  vault: VaultDefinition;
+  meta: VaultMeta;
+  position: Position;
+  campaign: Campaign | undefined;
+}) {
+  const [tab, setTab] = useState<"deposit" | "withdraw">("deposit");
+
+  return (
+    <div className="border border-line bg-panel">
+      <div role="tablist" className="grid grid-cols-2 border-b border-line">
+        {(["deposit", "withdraw"] as const).map((key) => (
+          <button
+            key={key}
+            role="tab"
+            type="button"
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+            className={cx(
+              "h-10 border-b-2 text-[13px] font-medium capitalize transition-colors",
+              tab === key ? "border-lime text-fg" : "border-transparent text-muted hover:text-fg",
+            )}
+          >
+            {key}
+          </button>
+        ))}
+      </div>
+
+      <div className="p-4">
+        {tab === "deposit" ? (
+          <DepositForm vault={vault} meta={meta} position={position} campaign={campaign} />
+        ) : vault.withdraw === "external" ? (
+          <ExternalWithdraw vault={vault} />
+        ) : (
+          <WithdrawForm vault={vault} meta={meta} position={position} campaign={campaign} />
+        )}
+      </div>
+
+      {vault.withdraw === "redeem-or-queue" && (
+        <div className="border-t border-line px-4 py-3 text-[12px] text-muted">
+          <p>
+            Withdrawals from this vault pay out instantly up to the {meta.asset.symbol} it holds
+            {position.instantLiquidity !== undefined && (
+              <span className="num text-fg">
+                {" "}
+                ({formatToken(position.instantLiquidity, meta.asset.decimals, 0)} {meta.asset.symbol} now)
+              </span>
+            )}
+            . Larger withdrawals are queued and paid later by the vault operator.
+          </p>
+          {position.queuedRedeem && position.queuedRedeem.shares > 0n && (
+            <p className="mt-1.5 text-amber">
+              You have{" "}
+              <span className="num">
+                {formatToken(position.queuedRedeem.assets, meta.asset.decimals)} {meta.asset.symbol}
+              </span>{" "}
+              queued for withdrawal.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function useTrackedVaultTx(vault: VaultDefinition, campaign: Campaign | undefined, position: Position) {
+  const { address } = useConnection();
+  const queryClient = useQueryClient();
+  const [tx, setTx] = useState<TrackedTx | null>(null);
+  const track = useCallback(
+    (hash: Hex) =>
+      setTx({
+        chainId: vault.chainId,
+        hash,
+        watch: campaign && address ? { address, campaignId: campaign.id } : undefined,
+        sentAt: Date.now(),
+      }),
+    [vault.chainId, campaign, address],
+  );
+  const onSettled = useCallback(() => {
+    void position.refetch();
+    void queryClient.invalidateQueries({ queryKey: ["tbi", "campaigns"] });
+  }, [position, queryClient]);
+  return { tx, track, onSettled };
+}
+
+interface FormProps {
+  vault: VaultDefinition;
+  meta: VaultMeta;
+  position: Position;
+  campaign: Campaign | undefined;
+}
+
+function ExternalWithdraw({ vault }: { vault: VaultDefinition }) {
+  return (
+    <div className="flex flex-col gap-3 text-[13px]">
+      <p className="text-muted">
+        Withdrawals from this vault are processed asynchronously: you request one, and the vault pays it out later.
+        Requests are made on the vault&apos;s own app.
+      </p>
+      {vault.withdrawUrl && (
+        <ExternalLink href={vault.withdrawUrl} className="self-start text-fg">
+          Withdraw on the vault&apos;s app ↗
+        </ExternalLink>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The protocol's own deposit: approve the vault's asset, then
+ * `deposit(assets, receiver)`. Rabbithole is not involved; the campaign
+ * picks up the share balance from chain events.
+ */
+function DepositForm({ vault, meta, position, campaign }: FormProps) {
+  const { address } = useConnection();
+  const [input, setInput] = useState("");
+  const amount = parseAmount(input, meta.asset.decimals);
+  const { tx, track, onSettled } = useTrackedVaultTx(vault, campaign, position);
+
+  const approve = useWriteContract();
+  const approval = useWaitForTransactionReceipt({ hash: approve.data, chainId: vault.chainId });
+  const deposit = useWriteContract();
+
+  const preview = useReadContract({
+    chainId: vault.chainId,
+    address: vault.address,
+    abi: erc4626Abi,
+    functionName: "previewDeposit",
+    args: [amount ?? 0n],
+    query: { enabled: amount !== undefined && amount > 0n },
+  });
+
+  const approvalLanded = approval.isSuccess && approval.data.status === "success";
+  const approvedArg = approve.variables?.args?.[1];
+  const approvedAmount = approvalLanded && typeof approvedArg === "bigint" ? approvedArg : undefined;
+  const allowance = position.allowance;
+  const coveredByApproval = amount !== undefined && approvedAmount !== undefined && approvedAmount >= amount;
+  const needsApproval = amount !== undefined && allowance !== undefined && allowance < amount && !coveredByApproval;
+  const { refetch } = position;
+
+  useEffect(() => {
+    if (approvalLanded) void refetch();
+  }, [approvalLanded, refetch]);
+  const insufficient = amount !== undefined && position.walletAssets !== undefined && amount > position.walletAssets;
+  const invalid = input !== "" && amount === undefined;
+  const canAct = !!address && amount !== undefined && amount > 0n && !insufficient;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <AmountInput
+        label="Deposit"
+        value={input}
+        onChange={setInput}
+        symbol={meta.asset.symbol}
+        invalid={invalid || insufficient}
+        hint={
+          position.walletAssets !== undefined
+            ? `wallet ${formatToken(position.walletAssets, meta.asset.decimals, 2)}`
+            : undefined
+        }
+        onMax={
+          position.walletAssets !== undefined
+            ? () => setInput(formatUnits(position.walletAssets!, meta.asset.decimals))
+            : undefined
+        }
+      />
+      <div className="flex items-baseline justify-between text-[12px]">
+        <span className="text-muted">You receive about</span>
+        <span className="num">
+          {preview.data !== undefined && amount
+            ? `${formatToken(preview.data, meta.share.decimals)} ${meta.share.symbol}`
+            : DASH}
+        </span>
+      </div>
+      {insufficient && <ErrorNote>Amount is more than your {meta.asset.symbol} balance.</ErrorNote>}
+
+      <NetworkGate chainId={vault.chainId} purpose="deposit">
+        {needsApproval ? (
+          <Button
+            className="w-full"
+            disabled={!canAct || approve.isPending || approval.isLoading}
+            onClick={() =>
+              approve.mutate({
+                chainId: vault.chainId,
+                address: meta.asset.address,
+                abi: erc20Abi,
+                functionName: "approve",
+                args: [vault.address, amount!],
+              })
+            }
+          >
+            {approve.isPending
+              ? "Confirm in wallet…"
+              : approval.isLoading
+                ? "Approving…"
+                : `Approve ${input || "0"} ${meta.asset.symbol}`}
+          </Button>
+        ) : (
+          <Button
+            className="w-full"
+            disabled={!canAct || deposit.isPending || allowance === undefined}
+            onClick={() =>
+              deposit.mutate(
+                {
+                  chainId: vault.chainId,
+                  address: vault.address,
+                  abi: erc4626Abi,
+                  functionName: "deposit",
+                  args: [amount!, address as Address],
+                },
+                {
+                  onSuccess: (hash) => {
+                    track(hash);
+                    setInput("");
+                    approve.reset();
+                  },
+                },
+              )
+            }
+          >
+            {deposit.isPending ? "Confirm in wallet…" : "Deposit"}
+          </Button>
+        )}
+      </NetworkGate>
+
+      {approve.error && <ErrorNote>{describeError(approve.error)}</ErrorNote>}
+      {approval.data?.status === "reverted" && <ErrorNote>The approval reverted.</ErrorNote>}
+      {deposit.error && <ErrorNote>{describeError(deposit.error)}</ErrorNote>}
+      {tx && (
+        <TxTracker
+          key={tx.hash}
+          tx={tx}
+          label={`Deposit on ${chainName(tx.chainId)}`}
+          onSettled={onSettled}
+          renderIndexer={
+            campaign?.status === "active"
+              ? (indexer) =>
+                  indexer.balance > 0n ? (
+                    <>
+                      Earning rewards on{" "}
+                      <span className="num text-fg">
+                        {formatToken(indexer.balance, meta.share.decimals)} {meta.share.symbol}
+                      </span>
+                    </>
+                  ) : (
+                    "Rewards pick up new deposits within a few minutes."
+                  )
+              : undefined
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The protocol's own withdraw: `redeem(shares, receiver, owner)`, which every
+ * `redeem` and `redeem-or-queue` vault accepts (YO rejects `withdraw`
+ * outright). The simulated return value is the amount paid out, and a
+ * `redeem-or-queue` vault returns 0 when it queues the request instead.
+ */
+function WithdrawForm({ vault, meta, position, campaign }: FormProps) {
+  const { address } = useConnection();
+  const [input, setInput] = useState("");
+  const [max, setMax] = useState(false);
+  const amount = parseAmount(input, meta.asset.decimals);
+  const { tx, track, onSettled } = useTrackedVaultTx(vault, campaign, position);
+  const redeem = useWriteContract();
+
+  const sharesForAmount = useReadContract({
+    chainId: vault.chainId,
+    address: vault.address,
+    abi: erc4626Abi,
+    functionName: "previewWithdraw",
+    args: [amount ?? 0n],
+    query: { enabled: !max && amount !== undefined && amount > 0n },
+  });
+
+  const balance = position.shares;
+  const shares = max ? balance : sharesForAmount.data;
+  const exceeds = !max && shares !== undefined && balance !== undefined && shares > balance;
+  const ready = !!address && shares !== undefined && shares > 0n && !exceeds;
+
+  const simulation = useSimulateContract({
+    chainId: vault.chainId,
+    address: vault.address,
+    abi: erc4626Abi,
+    functionName: "redeem",
+    args: [shares ?? 0n, address as Address, address as Address],
+    account: address,
+    query: { enabled: ready },
+  });
+
+  const assetsOut = simulation.data?.result;
+  const queued = vault.withdraw === "redeem-or-queue" && assetsOut === 0n;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <AmountInput
+        label="Withdraw"
+        value={
+          max && position.sharesInAssets !== undefined ? formatUnits(position.sharesInAssets, meta.asset.decimals) : input
+        }
+        onChange={(value) => {
+          setMax(false);
+          setInput(value);
+        }}
+        symbol={meta.asset.symbol}
+        invalid={(input !== "" && !max && amount === undefined) || exceeds}
+        hint={
+          position.sharesInAssets !== undefined
+            ? `deposited ${formatToken(position.sharesInAssets, meta.asset.decimals, 2)}`
+            : undefined
+        }
+        onMax={balance !== undefined && balance > 0n ? () => setMax(true) : undefined}
+      />
+      <div className="flex flex-col gap-1 text-[12px]">
+        <div className="flex items-baseline justify-between">
+          <span className="text-muted">Shares redeemed</span>
+          <span className="num">{shares !== undefined && shares > 0n ? formatToken(shares, meta.share.decimals) : DASH}</span>
+        </div>
+        <div className="flex items-baseline justify-between">
+          <span className="text-muted">You receive now</span>
+          <span className="num">
+            {simulation.isFetching ? (
+              <Skeleton className="h-4 w-16" />
+            ) : assetsOut !== undefined ? (
+              queued ? (
+                <span className="text-amber">queued</span>
+              ) : (
+                `${formatToken(assetsOut, meta.asset.decimals)} ${meta.asset.symbol}`
+              )
+            ) : (
+              DASH
+            )}
+          </span>
+        </div>
+        {vault.withdraw === "redeem-or-queue" && position.instantLiquidity !== undefined && (
+          <div className="flex items-baseline justify-between">
+            <span className="text-muted">Instant liquidity in vault</span>
+            <span className="num">
+              {formatToken(position.instantLiquidity, meta.asset.decimals, 0)} {meta.asset.symbol}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {exceeds && <ErrorNote>Amount is more than your deposit.</ErrorNote>}
+      {queued && (
+        <Note tone="amber">
+          This is more than the vault can pay out right now. Your shares move into a queue and the vault operator
+          pays the {meta.asset.symbol} later; the request cannot be cancelled from here.
+        </Note>
+      )}
+      {campaign?.modes.cliff && (
+        <Note tone="amber">Rewards on this vault require a minimum holding period. Withdrawing early forfeits the rewards earned so far.</Note>
+      )}
+      {simulation.error && ready && <ErrorNote>This withdrawal would fail: {describeError(simulation.error)}</ErrorNote>}
+
+      <NetworkGate chainId={vault.chainId} purpose="withdraw">
+        <Button
+          className="w-full"
+          disabled={!simulation.data || redeem.isPending}
+          onClick={() =>
+            simulation.data &&
+            redeem.mutate(simulation.data.request, {
+              onSuccess: (hash) => {
+                track(hash);
+                setInput("");
+                setMax(false);
+              },
+            })
+          }
+        >
+          {redeem.isPending ? "Confirm in wallet…" : queued ? "Queue withdrawal" : "Withdraw"}
+        </Button>
+      </NetworkGate>
+      {redeem.error && <ErrorNote>{describeError(redeem.error)}</ErrorNote>}
+      {tx && (
+        <TxTracker
+          key={tx.hash}
+          tx={tx}
+          label={`Withdraw on ${chainName(tx.chainId)}`}
+          onSettled={onSettled}
+        />
+      )}
+    </div>
+  );
+}

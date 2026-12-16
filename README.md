@@ -1,0 +1,128 @@
+# Vaults: an example `@boostxyz/tbi-sdk` integration
+
+"Vaults" is a fictional vault protocol that runs its own deposit flow into ERC-4626 vaults on Base and adds Rabbithole time-based incentives on top with [`@boostxyz/tbi-sdk`](https://www.npmjs.com/package/@boostxyz/tbi-sdk), the way a protocol adds an external rewards distributor: an extra APY shown on each vault, a page to see rewards earned, and claiming. You own the product and the deposit; Rabbithole pays extra rewards for holding your vault's shares.
+
+The vaults it lists are real ERC-4626 vaults on Base: four Superform SuperVaults (NVIDIA, Alphabet, Tesla and Apple), which take Coinbase tokenized stocks (NVDAc, GOOGLc, TSLAc, AAPLc). The app is not affiliated with Superform and does not use its branding. SuperVaults redeem asynchronously (ERC-7540), so this app only deposits; withdrawals link to each vault's page on Superform.
+
+What it shows:
+
+- **Vault list** (`/`): each vault with its underlying asset, TVL and APY. The APY is the vault's own (`protocolApyBps`), with the Rabbithole rewards as a separate "+X% rewards" chip (`boostApyBps`; "+up to 10% rewards · rewards start in 44m" before a campaign starts, from its APY cap) and any incentive the vault's own protocol pays as a small line beneath. Nothing is added together. Campaigns are matched to vaults from SDK data, by the campaign's target address and event chain.
+- **Vault page** (`/vaults/[slug]`): TVL, APY with the rewards chip, and the wallet's position; a short rewards callout ("Up to 10% extra APY in BTUSD rewards on this vault until …", what the wallet has earned with a link to claim, fine print for restricted countries, eligibility only when the wallet does not qualify); a Price / APY / TVL chart with 7D / 30D / All ranges; and the protocol's own deposit (approve, then `deposit`).
+- **Rewards** (`/rewards`): total claimable now in USD with a claim-all button, then one row per vault: earned, claimable now, pending with when rewards next update, claimed. Claim history below. Claim buttons simulate on their own once the wallet is on the reward chain and show the amount ("Claim 12.34 BTUSD"), or say why there is nothing to claim. Add `?address=0x…` to view any wallet read-only.
+
+## Run it
+
+Requires Node 20.9+ and pnpm.
+
+```bash
+pnpm install
+pnpm dev            # http://localhost:3000
+```
+
+Other scripts:
+
+```bash
+pnpm build && pnpm start   # production build
+pnpm typecheck             # tsc --noEmit
+pnpm lint                  # eslint
+pnpm check:sdk [wallet] [chainId:txHash]   # the SDK reads the app relies on, printed from the terminal
+```
+
+Connect any browser wallet (the app uses wagmi's injected connector only, so there is no WalletConnect project id to set up).
+
+## Staging setup
+
+The defaults point at Rabbithole's **staging** API (`https://api-tbi-staging.boost.xyz`). Staging campaigns track real positions on mainnet chains but pay rewards in a test token on a testnet, so the app spans two chains:
+
+| | Chain | What happens there |
+| --- | --- | --- |
+| Deposits | Base (8453) | Real vault shares, real tokenized stocks |
+| Rewards and claims | Base Sepolia (84532) | Test reward token (BTUSD), claimed through the TBI Manager |
+
+The wallet needs Base to deposit and Base Sepolia to claim; the app prompts the network switch for each action. Base Sepolia ETH for claim gas comes from any Base Sepolia faucet.
+
+The campaigns (84532:291–294) start on 2026-12-15 at 22:00 UTC. Until then they are `pending`: the chip shows the APY cap and a countdown, deposits are made but not counted, and nothing is claimable.
+
+## Configuration
+
+Everything configurable is in [`src/config.ts`](src/config.ts). Each value can be overridden at build time with an environment variable:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_TBI_API_URL` | `https://api-tbi-staging.boost.xyz` | TBI API. Leave the SDK's own default (production) when you go live |
+| `NEXT_PUBLIC_TBI_BUDGET` | `0x0f83A8601C0fa459Fe693158668a90216A48E0B6` | Budget account that funds this protocol's campaigns; the SDK client is scoped to it |
+| `NEXT_PUBLIC_TBI_REF_ID` | unset | Partner attribution id from Rabbithole, sent with API calls and appended to claim calldata |
+| `NEXT_PUBLIC_BASE_RPC_URL` | public Base RPC | Base RPC for vault reads, deposits and the chart history |
+| `NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL` | public Base Sepolia RPC | Base Sepolia RPC for claims |
+
+The vault list is `VAULTS` in the same file: an address, a display name, a chain and how withdrawals work. Nothing else is hardcoded. The underlying asset and its symbol and decimals, and the share token's symbol and decimals, are read from the chain (`asset()`, `symbol()`, `decimals()`), and each vault's campaign is found in SDK data. To swap in other ERC-4626 vaults, edit that list. `withdraw` is one of:
+
+- `redeem`: standard ERC-4626 `redeem(shares, receiver, owner)`.
+- `redeem-or-queue`: `redeem` pays at once while the vault holds enough idle assets, else escrows the shares and the vault operator pays later (YO USD on Base works this way; its `withdraw` always reverts). The withdraw form simulates `redeem` first and warns when the result is 0, which means the request will be queued.
+- `external`: deposit-only in this app, for vaults that redeem asynchronously (ERC-7540 `requestRedeem`). The withdraw tab sends users to `withdrawUrl`.
+
+## How the app uses the SDK
+
+The SDK is framework-agnostic. The app wraps its calls in TanStack Query hooks and passes wagmi's viem `WalletClient` to the claim helpers.
+
+| SDK call | Where | What for |
+| --- | --- | --- |
+| `createTbiClient({ baseUrl, refId, scope: { budget } })` | [`src/lib/tbi.ts`](src/lib/tbi.ts) | One client for the app. The `scope` keeps lists, rewards, claim-all and claim history to this protocol's campaigns |
+| `campaigns.list({ status, userAddress })` | [`src/lib/queries.ts`](src/lib/queries.ts) `useCampaigns` | Every campaign in scope, with `userPosition` (eligibility) for the connected wallet; paged until `total` |
+| `campaigns.get(id)` | `useCampaignsById` | Campaigns a wallet has rewards in that discovery leaves out |
+| `rewards.forUser(address)` | `useUserRewards`, `summarizeRewards` | `claimableNow`, `accruedPending`, their USD values and `claimability.nextExpectedAt`, rows added up per campaign |
+| `claims.statuses(address, ids)` | `useClaimStatuses` | `alreadyClaimed` per campaign |
+| `claims.history(address, { cursor })` | `useClaimHistory`, [`claim-history.tsx`](src/components/claim-history.tsx) | Past claims, paged by cursor |
+| `claim.simulate`, `claim` | [`claim-controls.tsx`](src/components/claim-controls.tsx) `ClaimButton` | Claim one vault's rewards; the simulation runs automatically and labels the button |
+| `claimAll.simulate`, `claimAll({ ids })` | `ClaimButton` | The same for a vault with more than one campaign (an ended one and a live one) |
+| `claimAll.simulate`, `claimAll({ chainId })` | `ClaimAllButton` | Claim everything claimable on a reward chain in one Multicall3 transaction |
+| `transactions.status(chainId, hash, { address, campaignId })` | `useTransactionStatus`, [`tx-tracker.tsx`](src/components/tx-tracker.tsx) | Follows claims and deposits: the receipt, then whether the deposit is earning |
+
+Matching campaigns to vaults is in [`src/lib/campaigns.ts`](src/lib/campaigns.ts): a campaign rewards a vault when `campaign.target.chainId` (the event chain, Base) and `campaign.target.address` equal the vault's. `campaign.id.chainId` is the reward chain (Base Sepolia), where claims go. The rewards page groups campaigns by vault in [`src/lib/reward-groups.ts`](src/lib/reward-groups.ts).
+
+Deposits are the protocol's own transactions and do not go through the SDK; they are plain wagmi calls in [`position-panel.tsx`](src/components/position-panel.tsx), with on-chain reads in [`src/lib/vault-reads.ts`](src/lib/vault-reads.ts). The SDK also offers `campaigns.buildWithdraw` and Forwarder deposits for integrations that want the API to build those transactions.
+
+A few things worth copying:
+
+- APYs are kept apart. `protocolApyBps` is the vault's own yield, `boostApyBps` is what the Rabbithole campaign pays, and `incentiveApyBps` (the small line under the vault's APY) is a program the vault's protocol runs itself. None of them is added to another.
+- A pending campaign has no `boostApyBps`. The chip shows the campaign's APY cap from `modes.apyCap` instead ("+up to 10%").
+- `claimableNow` is what a claim pays; `accruedPending` waits for the next update, about every four hours. The rewards page shows both, never `claimable` alone.
+- The SDK returns `bigint` amounts and `Date`s. They live in TanStack Query's in-memory cache only; nothing is persisted, so no bigint serializer is needed.
+
+## Vault charts
+
+The vault page chart comes from this app's own route handler, [`src/app/api/vaults/[slug]/history/route.ts`](src/app/api/vaults/[slug]/history/route.ts), backed by [`src/lib/vault-history.ts`](src/lib/vault-history.ts). Nothing here comes from the SDK:
+
+- One sample per day, back to the vault's first deposit (up to 120 days): `convertToAssets` for the share price and `totalAssets`, in one Multicall3 call per day at a historical block. Base's block time has changed (2 s, now 200 ms), so the block for each day is found by interpolating between block timestamps rather than stepping a fixed number of blocks.
+- APY is the share price's growth over the trailing 7 days, annualized.
+- Price is the underlying token's daily USD price from DefiLlama (`coins.llama.fi/chart`); TVL is `totalAssets × price`.
+- The result is cached for an hour per vault (`unstable_cache`), so page views don't each replay the archive reads. A cold request takes about 5–7 s on the public Base RPC.
+
+The chart uses [Recharts](https://recharts.github.io/).
+
+## Files
+
+```
+src/config.ts                          API URL, budget scope, refId, RPCs, vault list
+src/lib/tbi.ts                         the SDK client
+src/lib/queries.ts                     TanStack Query hooks around SDK reads, transaction polling, vault history
+src/lib/campaigns.ts                   campaign ↔ vault matching, status order
+src/lib/reward-groups.ts               rewards page rows, one per vault
+src/lib/vault-reads.ts                 on-chain vault metadata and positions (wagmi)
+src/lib/vault-history.ts               server-side daily share price, TVL and price history
+src/lib/wagmi.ts                       wagmi config: Base + Base Sepolia, injected connector, cookie SSR
+src/app/                               pages: vault list, vault page, rewards; api/vaults/[slug]/history
+src/components/                        UI; claim-controls.tsx and tx-tracker.tsx hold the claim flow
+scripts/check-sdk.ts                   terminal check of the SDK reads against the configured API
+```
+
+## SDK version
+
+`package.json` installs the SDK from `vendor/boostxyz-tbi-sdk-0.4.1.tgz`, a pre-release build of what ships as `@boostxyz/tbi-sdk@0.5.0` (the version string inside it still reads 0.4.1). Once 0.5.0 is on npm, replace the dependency:
+
+```bash
+pnpm add --save-exact @boostxyz/tbi-sdk@0.5.0
+rm -r vendor
+```
+
+The SDK needs `viem` `>=2.21.3 <3` as a peer dependency.

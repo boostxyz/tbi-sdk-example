@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  --font-display: var(--font-unbounded), var(--font-plex-sans), sans-serif;
+}
+
+@theme {
+  --color-ink: #090a09;
+  --color-panel: #0f110f;
+  --color-raised: #161916;
+  --color-line: #222722;
+  --color-line-strong: #333a33;
+  --color-fg: #eaefe6;
+  --color-muted: #8d968b;
+  --color-dim: #5f685e;
+  --color-lime: #c8f53c;
+  --color-lime-deep: #a5d21a;
+  --color-amber: #ffb03b;
+  --color-red: #ff6257;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-ink text-fg font-sans text-[14px] leading-snug antialiased;
+  }
+
+  ::selection {
+    @apply bg-lime text-ink;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-lime;
+  }
+}
+
+@utility num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+@utility label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-dim);
+}
+
+.recharts-cartesian-axis-tick text {
+  font-family: var(--font-mono);
+}
