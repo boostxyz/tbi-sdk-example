@@ -1,7 +1,7 @@
 import { vaultBySlug } from "@/config";
 import { getVaultHistory } from "@/lib/vault-history";
 
-/** Daily share price, TVL, asset price and trailing APY for one vault, cached server-side for an hour. */
+/** Daily share price, TVL, asset price and trailing APY for one vault; the on-chain samples are stored per day (see `getVaultHistory`). */
 export async function GET(_request: Request, { params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   if (!vaultBySlug(slug)) return Response.json({ error: "Unknown vault" }, { status: 404 });

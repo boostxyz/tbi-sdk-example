@@ -20,11 +20,20 @@ export const appConfig = {
   ),
   /** Partner attribution id assigned by Rabbithole. Leave unset if you have none. */
   refId: process.env.NEXT_PUBLIC_TBI_REF_ID || undefined,
-  /** Optional RPC overrides. The public endpoints are rate limited. */
+  /**
+   * Optional fallback RPCs. Each chain's public RPC is used first, and the
+   * requests it refuses (rate limits, outages) go to these (see `rpcTransport`).
+   */
   rpc: {
     [base.id]: process.env.NEXT_PUBLIC_BASE_RPC_URL || undefined,
     [baseSepolia.id]: process.env.NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL || undefined,
   } as Record<number, string | undefined>,
+  /**
+   * Base RPC the server reads the activity feed's deposit and withdraw logs
+   * from. Base's own public endpoint refuses `eth_getLogs`, so this defaults
+   * to PublicNode's free one, which serves up to 50,000 blocks a query.
+   */
+  baseLogsRpc: process.env.BASE_LOGS_RPC_URL || "https://base-rpc.publicnode.com",
 } as const;
 
 /**

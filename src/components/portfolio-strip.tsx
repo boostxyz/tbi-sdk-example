@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { useMemo } from "react";
 import { formatUnits } from "viem";
 import { useConnection } from "wagmi";
 import { VAULTS } from "@/config";
 import { DASH, formatToken, formatUsd6, sumUsd, tokenToUsd6 } from "@/lib/format";
-import { latestPrice, summarizeRewards, useCampaigns, useUserRewards, useVaultHistories } from "@/lib/queries";
+import { useRewardSummaries } from "@/lib/claims";
+import { latestPrice, useCampaigns, useVaultHistories } from "@/lib/queries";
 import { useVaultsMeta, useVaultsOverview } from "@/lib/vault-reads";
 import { ClaimAllButton, nextUpdateText } from "./claim-controls";
 import { cx, Skeleton } from "./ui";
@@ -63,12 +63,12 @@ function UsdValue({ value, tone }: { value: bigint | null | undefined; tone?: "l
 export function PortfolioStrip() {
   const { address } = useConnection();
   const campaigns = useCampaigns(address);
-  const rewards = useUserRewards(address);
+  const rewards = useRewardSummaries(address);
   const { overview, error: overviewError } = useVaultsOverview(address);
   const { meta } = useVaultsMeta();
   const held = VAULTS.filter((vault) => (overview.get(vault.slug)?.assets ?? 0n) > 0n);
   const latest = useVaultHistories(held.map((vault) => vault.slug));
-  const summaries = useMemo(() => (rewards.data ? summarizeRewards(rewards.data.data) : undefined), [rewards.data]);
+  const { summaries } = rewards;
 
   if (!address) return null;
 
@@ -104,7 +104,7 @@ export function PortfolioStrip() {
     .filter((s) => (s.accruedPending ?? 0n) > 0n)
     .map((s) => nextUpdateText(s.claimability))
     .find(Boolean);
-  const claimChains = [...new Set(rows.filter((s) => (s.claimableNow ?? 0n) > 0n).map((s) => s.id.chainId))];
+  const rewardChains = [...new Set(rows.map((s) => s.id.chainId))];
 
   return (
     <section aria-label="Your portfolio" className="grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-3">
@@ -141,7 +141,7 @@ export function PortfolioStrip() {
         {nextUpdate && <span className="num text-[11px] text-amber">{nextUpdate}</span>}
         {summaries &&
           campaigns.data &&
-          claimChains.map((chainId) => (
+          rewardChains.map((chainId) => (
             <ClaimAllButton
               key={chainId}
               rewardChainId={chainId}

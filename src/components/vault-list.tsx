@@ -10,6 +10,7 @@ import { describeError } from "@/lib/errors";
 import { DASH, formatCompact, formatToken, formatUsd6 } from "@/lib/format";
 import { useCampaigns, useVaultHistories } from "@/lib/queries";
 import { type TokenInfo, useVaultsMeta, useVaultsOverview } from "@/lib/vault-reads";
+import { ActivityFeed } from "./activity-feed";
 import { RewardsCredit, VaultApy } from "./apy";
 import { PortfolioStrip } from "./portfolio-strip";
 import { PriceSparkline } from "./price-sparkline";
@@ -169,6 +170,10 @@ export function VaultList() {
           APY is the vault&apos;s own yield. Rewards are paid on top in a separate token and are not included in it.
         </p>
         <RewardsCredit />
+      </div>
+
+      <div className="mt-6">
+        <ActivityFeed />
       </div>
     </div>
   );

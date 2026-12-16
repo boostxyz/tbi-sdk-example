@@ -19,6 +19,23 @@
   --color-lime-deep: #a5d21a;
   --color-amber: #ffb03b;
   --color-red: #ff6257;
+
+  --animate-activity-in: activity-in 900ms ease-out;
+
+  @keyframes activity-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+      background-color: rgb(200 245 60 / 0.1);
+    }
+    40% {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      background-color: transparent;
+    }
+  }
 }
 
 @layer base {

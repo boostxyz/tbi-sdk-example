@@ -7,7 +7,8 @@ import { campaignKey, primaryCampaignFor } from "@/lib/campaigns";
 import { chainName, explorerUrl } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
 import { DASH, formatToken } from "@/lib/format";
-import { latestPrice, summarizeRewards, useCampaigns, useUserRewards, useVaultHistory } from "@/lib/queries";
+import { useRewardSummaries } from "@/lib/claims";
+import { latestPrice, useCampaigns, useVaultHistory } from "@/lib/queries";
 import { useVaultPosition, useVaultsMeta } from "@/lib/vault-reads";
 import { VaultApy } from "./apy";
 import { PositionPanel } from "./position-panel";
@@ -35,10 +36,10 @@ export function VaultDetail({ slug }: { slug: string }) {
   const { meta: metas } = useVaultsMeta([vault]);
   const meta = metas.get(vault.slug);
   const position = useVaultPosition(vault, meta, address);
-  const rewards = useUserRewards(address);
+  const { summaries } = useRewardSummaries(address);
   const history = useVaultHistory(vault.slug);
   const summary =
-    campaign && rewards.data ? summarizeRewards(rewards.data.data).get(campaignKey(campaign.id)) : undefined;
+    campaign && summaries ? summaries.get(campaignKey(campaign.id)) : undefined;
   const contractLink = explorerUrl(vault.chainId, "address", vault.address);
   const price = latestPrice(history.data);
   const positionUsd =

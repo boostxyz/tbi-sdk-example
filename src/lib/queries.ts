@@ -2,13 +2,22 @@ import type {
   Campaign,
   CampaignId,
   Claimability,
+  ClaimHistoryPage,
   ClaimStatus,
   TokenMeta,
   UserCampaignReward,
 } from "@boostxyz/tbi-sdk";
-import { keepPreviousData, queryOptions, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  keepPreviousData,
+  queryOptions,
+  useInfiniteQuery,
+  useQueries,
+  useQuery,
+} from "@tanstack/react-query";
 import type { Address, Hex } from "viem";
 import { campaignKey, LISTED_STATUSES } from "./campaigns";
+import type { VaultActivityItem } from "./vault-activity";
 import type { VaultHistory } from "./vault-history";
 import { tbi } from "./tbi";
 
@@ -91,13 +100,26 @@ export function useClaimStatuses(user: Address | undefined, ids: readonly Campai
   });
 }
 
-export function useClaimHistory(user: Address | undefined) {
+/** Lowercased hashes of the claim transactions in loaded history pages. */
+export function indexedClaimHashes(data: InfiniteData<ClaimHistoryPage> | undefined): Set<string> {
+  return new Set(data?.pages.flatMap((page) => page.data.map((entry) => entry.transactionHash.toLowerCase())));
+}
+
+/**
+ * The wallet's claim history. While `awaiting` names claims the API has not
+ * indexed yet, it refetches every 5 seconds until they all show up.
+ */
+export function useClaimHistory(user: Address | undefined, awaiting: readonly Hex[] = []) {
   return useInfiniteQuery({
     queryKey: tbiKeys.claimHistory(user),
     queryFn: ({ pageParam, signal }) => tbi.claims.history(user!, { limit: 10, cursor: pageParam }, { signal }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: !!user,
+    refetchInterval: (query) => {
+      const indexed = indexedClaimHashes(query.state.data);
+      return awaiting.some((hash) => !indexed.has(hash.toLowerCase())) ? 5_000 : false;
+    },
   });
 }
 
@@ -112,6 +134,7 @@ const vaultHistoryQuery = (slug: string) =>
     },
     staleTime: 10 * 60_000,
     retry: 1,
+    retryDelay: 15_000,
   });
 
 export function useVaultHistory(slug: string) {
@@ -132,6 +155,19 @@ export function useVaultHistories(slugs: readonly string[]) {
       isPending: results.some((result) => result.isPending),
       error: results.find((result) => result.error)?.error ?? null,
     }),
+  });
+}
+
+/** The latest deposits and withdrawals across the vaults, from this app's `/api/activity`, refreshed every 30 seconds. */
+export function useVaultActivity() {
+  return useQuery({
+    queryKey: ["vault-activity"],
+    queryFn: async ({ signal }): Promise<VaultActivityItem[]> => {
+      const response = await fetch("/api/activity", { signal });
+      if (!response.ok) throw new Error(`Activity request failed with HTTP ${response.status}`);
+      return ((await response.json()) as { items: VaultActivityItem[] }).items;
+    },
+    refetchInterval: 30_000,
   });
 }
 

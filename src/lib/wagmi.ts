@@ -1,7 +1,7 @@
-import { cookieStorage, createConfig, createStorage, http } from "wagmi";
+import { cookieStorage, createConfig, createStorage } from "wagmi";
 import { base, baseSepolia } from "wagmi/chains";
 import { injected } from "wagmi/connectors";
-import { appConfig } from "@/config";
+import { rpcTransport } from "./rpc";
 
 export function getWagmiConfig() {
   return createConfig({
@@ -10,8 +10,8 @@ export function getWagmiConfig() {
     ssr: true,
     storage: createStorage({ storage: cookieStorage }),
     transports: {
-      [base.id]: http(appConfig.rpc[base.id]),
-      [baseSepolia.id]: http(appConfig.rpc[baseSepolia.id]),
+      [base.id]: rpcTransport(base.id),
+      [baseSepolia.id]: rpcTransport(baseSepolia.id),
     },
   });
 }

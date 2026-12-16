@@ -10,13 +10,8 @@ import { chainName } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
 import { formatInterval, formatToken, formatUsd6, shortHex, sumUsd } from "@/lib/format";
 import { buildRewardGroups, claimableCampaigns, type RewardGroup } from "@/lib/reward-groups";
-import {
-  summarizeRewards,
-  useCampaigns,
-  useCampaignsById,
-  useClaimStatuses,
-  useUserRewards,
-} from "@/lib/queries";
+import { applyPendingToStatuses, useRewardSummaries } from "@/lib/claims";
+import { type CampaignRewardSummary, useCampaigns, useCampaignsById, useClaimStatuses } from "@/lib/queries";
 import { RewardsCredit } from "./apy";
 import { ClaimAllButton, ClaimButton, nextUpdateText } from "./claim-controls";
 import { ClaimHistory } from "./claim-history";
@@ -41,10 +36,12 @@ const ROW_GRID =
 function RewardRow({
   group,
   claimable,
+  summaries,
   readOnly,
 }: {
   group: RewardGroup;
   claimable: readonly Campaign[];
+  summaries: Map<string, CampaignRewardSummary>;
   readOnly: boolean;
 }) {
   const next = nextUpdateText(group.claimability);
@@ -88,7 +85,7 @@ function RewardRow({
         <Amount raw={group.claimed} usd={group.claimedUsd} token={group.token} />
       </Cell>
       <div className="col-span-2 md:col-span-1">
-        <ClaimButton group={group} claimable={claimable} readOnly={readOnly} />
+        <ClaimButton group={group} claimable={claimable} summaries={summaries} readOnly={readOnly} />
       </div>
     </div>
   );
@@ -112,8 +109,8 @@ export function RewardsDashboard({ watch }: { watch?: Address }) {
   const address = watch ?? connected;
   const readOnly = !!watch && !(connected && isAddressEqual(watch, connected));
   const campaigns = useCampaigns(address);
-  const rewards = useUserRewards(address);
-  const summaries = useMemo(() => (rewards.data ? summarizeRewards(rewards.data.data) : undefined), [rewards.data]);
+  const rewards = useRewardSummaries(address);
+  const { summaries } = rewards;
   const listed = campaigns.data?.data;
   const unlisted = useMemo(() => {
     if (!summaries || !listed) return [];
@@ -137,9 +134,13 @@ export function RewardsDashboard({ watch }: { watch?: Address }) {
     address,
     shown.map((campaign) => campaign.id),
   );
+  const claimStatuses = useMemo(
+    () => applyPendingToStatuses(statuses.data, rewards.pending),
+    [statuses.data, rewards.pending],
+  );
   const groups = useMemo(
-    () => (summaries ? buildRewardGroups(shown, summaries, statuses.data) : []),
-    [shown, summaries, statuses.data],
+    () => (summaries ? buildRewardGroups(shown, summaries, claimStatuses) : []),
+    [shown, summaries, claimStatuses],
   );
 
   const rewardChains = [...new Set(shown.map((campaign) => campaign.id.chainId))];
@@ -256,6 +257,7 @@ export function RewardsDashboard({ watch }: { watch?: Address }) {
                 key={group.key}
                 group={group}
                 claimable={claimableCampaigns(group, summaries)}
+                summaries={summaries}
                 readOnly={readOnly}
               />
             ))

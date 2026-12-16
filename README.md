@@ -6,9 +6,9 @@ The vaults it lists are real ERC-4626 vaults on Base: four Superform SuperVaults
 
 What it shows:
 
-- **Vault list** (`/`): each vault with its underlying asset, TVL and APY. The APY is the vault's own (`protocolApyBps`), with the Rabbithole rewards as a separate "+X% rewards" chip (`boostApyBps`; "+up to 10% rewards · rewards start in 44m" before a campaign starts, from its APY cap) and any incentive the vault's own protocol pays as a small line beneath. Nothing is added together. Campaigns are matched to vaults from SDK data, by the campaign's target address and event chain.
+- **Vault list** (`/`): each vault with its underlying asset, TVL and APY. The APY is the vault's own (`protocolApyBps`), with the Rabbithole rewards as a separate "+X% rewards" chip (`boostApyBps`; "+up to 10% rewards · rewards start in 44m" before a campaign starts, from its APY cap) and any incentive the vault's own protocol pays as a small line beneath. Nothing is added together. Campaigns are matched to vaults from SDK data, by the campaign's target address and event chain. Above the list, a rewards banner sums up the live campaigns ("+10% extra APY on every vault, paid in BTUSD · 196 days left") and, with a wallet connected, a strip shows its deposits in USD, rewards earned and claimable now with a claim-all button. Each row has a 30-day price sparkline from wide screens up, and below the list a live feed shows the latest deposits and withdrawals worth $1 or more.
 - **Vault page** (`/vaults/[slug]`): TVL, APY with the rewards chip, and the wallet's position; a short rewards callout ("Up to 10% extra APY in BTUSD rewards on this vault until …", what the wallet has earned with a link to claim, fine print for restricted countries, eligibility only when the wallet does not qualify); a Price / APY / TVL chart with 7D / 30D / All ranges; and the protocol's own deposit (approve, then `deposit`).
-- **Rewards** (`/rewards`): total claimable now in USD with a claim-all button, then one row per vault: earned, claimable now, pending with when rewards next update, claimed. Claim history below. Claim buttons show the amount claimable now ("Claim 12.34 BTUSD"), or say why there is nothing to claim. A click switches the wallet to the reward chain if needed, dry-runs the claim, then sends it. Add `?address=0x…` to view any wallet read-only.
+- **Rewards** (`/rewards`): total claimable now in USD with a claim-all button, then one row per vault: earned, claimable now, pending with when rewards next update, claimed. Claim history below. Claim buttons show the amount claimable now ("Claim 12.34 BTUSD"), or say why there is nothing to claim. A click switches the wallet to the reward chain if needed, dry-runs the claim, sends it and waits for the receipt; the button then reads "✓ Claimed". Add `?address=0x…` to view any wallet read-only.
 
 ## Run it
 
@@ -52,8 +52,9 @@ Everything configurable is in [`src/config.ts`](src/config.ts). Each value can b
 | `NEXT_PUBLIC_TBI_API_URL` | `https://api-tbi-staging.boost.xyz` | TBI API. Leave the SDK's own default (production) when you go live |
 | `NEXT_PUBLIC_TBI_BUDGET` | `0x0f83A8601C0fa459Fe693158668a90216A48E0B6` | Budget account that funds this protocol's campaigns; the SDK client is scoped to it |
 | `NEXT_PUBLIC_TBI_REF_ID` | unset | Partner attribution id from Rabbithole, sent with API calls and appended to claim calldata |
-| `NEXT_PUBLIC_BASE_RPC_URL` | public Base RPC | Base RPC for vault reads, deposits and the chart history |
-| `NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL` | public Base Sepolia RPC | Base Sepolia RPC for claims |
+| `NEXT_PUBLIC_BASE_RPC_URL` | unset | Fallback Base RPC. Base's public RPC is used first for vault reads, deposits and the chart history; requests it rate-limits or fails go here, so a paid RPC only carries the overflow. It must serve state at old blocks (archive) for the charts |
+| `NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL` | unset | Fallback Base Sepolia RPC, used the same way, for waiting on claim receipts |
+| `BASE_LOGS_RPC_URL` | `https://base-rpc.publicnode.com` | Server-only. Base RPC for the activity feed's `eth_getLogs` (Base's public RPC refuses log queries). It must serve 50,000-block ranges |
 
 The vault list is `VAULTS` in the same file: an address, a display name, a chain and how withdrawals work. Nothing else is hardcoded. The underlying asset and its symbol and decimals, and the share token's symbol and decimals, are read from the chain (`asset()`, `symbol()`, `decimals()`), and each vault's campaign is found in SDK data. To swap in other ERC-4626 vaults, edit that list. `withdraw` is one of:
 
@@ -72,11 +73,11 @@ The SDK is framework-agnostic. The app wraps its calls in TanStack Query hooks a
 | `campaigns.get(id)` | `useCampaignsById` | Campaigns a wallet has rewards in that discovery leaves out |
 | `rewards.forUser(address)` | `useUserRewards`, `summarizeRewards` | `claimableNow`, `accruedPending`, their USD values and `claimability.nextExpectedAt`, rows added up per campaign |
 | `claims.statuses(address, ids)` | `useClaimStatuses` | `alreadyClaimed` per campaign |
-| `claims.history(address, { cursor })` | `useClaimHistory`, [`claim-history.tsx`](src/components/claim-history.tsx) | Past claims, paged by cursor |
+| `claims.history(address, { cursor })` | `useClaimHistory`, [`claim-history.tsx`](src/components/claim-history.tsx) | Past claims, paged by cursor; polled while a claim this session sent is not in it yet |
 | `claim.simulate`, `claim` | [`claim-controls.tsx`](src/components/claim-controls.tsx) `ClaimButton` | Claim one vault's rewards; the click dry-runs the claim before sending it, and a claim that would revert stops with its reason |
 | `claimAll.simulate`, `claimAll({ ids })` | `ClaimButton` | The same for a vault with more than one campaign (an ended one and a live one) |
 | `claimAll.simulate`, `claimAll({ chainId })` | `ClaimAllButton` | Claim everything claimable on a reward chain in one Multicall3 transaction |
-| `transactions.status(chainId, hash, { address, campaignId })` | `useTransactionStatus`, [`tx-tracker.tsx`](src/components/tx-tracker.tsx) | Follows claims and deposits: the receipt, then whether the deposit is earning |
+| `transactions.status(chainId, hash, { address, campaignId })` | `useTransactionStatus`, [`tx-tracker.tsx`](src/components/tx-tracker.tsx) | Follows deposits: the receipt, then whether the deposit is earning |
 
 Matching campaigns to vaults is in [`src/lib/campaigns.ts`](src/lib/campaigns.ts): a campaign rewards a vault when `campaign.target.chainId` (the event chain, Base) and `campaign.target.address` equal the vault's. `campaign.id.chainId` is the reward chain (Base Sepolia), where claims go. The rewards page groups campaigns by vault in [`src/lib/reward-groups.ts`](src/lib/reward-groups.ts).
 
@@ -87,16 +88,19 @@ A few things worth copying:
 - APYs are kept apart. `protocolApyBps` is the vault's own yield, `boostApyBps` is what the Rabbithole campaign pays, and `incentiveApyBps` (the small line under the vault's APY) is a program the vault's protocol runs itself. None of them is added to another.
 - A pending campaign has no `boostApyBps`. The chip shows the campaign's APY cap from `modes.apyCap` instead ("+up to 10%").
 - `claimableNow` is what a claim pays; `accruedPending` waits for the next update, about every four hours. The rewards page shows both, never `claimable` alone.
+- The API learns of a claim a minute or so after it lands, and until then still reports it as claimable. Every claim button runs as a TanStack Query mutation under one key ([`src/lib/claims.ts`](src/lib/claims.ts)), so the rewards page, the portfolio strip and the vault page read the confirmed claims with `useMutationState`, take them off what is claimable, and list them in the history as indexing until `claims.history` returns them; then the rewards data is refetched.
 - The SDK returns `bigint` amounts and `Date`s. They live in TanStack Query's in-memory cache only; nothing is persisted, so no bigint serializer is needed.
 
 ## Vault charts
 
 The vault page chart comes from this app's own route handler, [`src/app/api/vaults/[slug]/history/route.ts`](src/app/api/vaults/[slug]/history/route.ts), backed by [`src/lib/vault-history.ts`](src/lib/vault-history.ts). Nothing here comes from the SDK:
 
-- One sample per day, back to the vault's first deposit (up to 120 days): `convertToAssets` for the share price and `totalAssets`, in one Multicall3 call per day at a historical block. Base's block time has changed (2 s, now 200 ms), so the block for each day is found by interpolating between block timestamps rather than stepping a fixed number of blocks.
+- One sample per UTC midnight, back to the vault's first deposit (up to 120 days): `convertToAssets` for the share price and `totalAssets`, in one Multicall3 call per day at a historical block. Base's block time has changed (2 s, now 200 ms), so the block for each day is found by interpolating between block timestamps rather than stepping a fixed number of blocks.
 - APY is the share price's growth over the trailing 7 days, annualized.
-- Price is the underlying token's daily USD price from DefiLlama (`coins.llama.fi/chart`); TVL is `totalAssets × price`.
-- The result is cached for an hour per vault (`unstable_cache`), so page views don't each replay the archive reads. A cold request takes about 5–7 s on the public Base RPC.
+- Price is the underlying token's daily USD price from DefiLlama (`coins.llama.fi/chart`, through Next's fetch cache for an hour); TVL is `totalAssets × price`.
+- A past day's on-chain values never change, so each vault's samples are stored per UTC day in Next's data cache (`unstable_cache`, never expiring) and a new day extends the newest stored day in the window, however long ago the last visit was. RPC cost: nothing once today is stored, about one `eth_call` and ten block lookups per vault when a new day starts, and roughly one `eth_call` per day of history only on an empty cache (about 360 for the four vaults). Requests for a vault whose history is being built share that build, and at most four RPC requests run at once, so a cold start stays under rate limits.
+- Reads go to Base's public RPC first (it serves old block state) and fall back to `NEXT_PUBLIC_BASE_RPC_URL` on rate limits. A read that fails on both, after retries, fails the request instead of being stored, so a rate limit can't leave a chart cut short.
+- `unstable_cache` skips its read when called inside another `unstable_cache`, so the stored days are read at the top level of the request, never from inside another cached function.
 
 The chart uses [Recharts](https://recharts.github.io/).
 
@@ -105,14 +109,16 @@ The chart uses [Recharts](https://recharts.github.io/).
 ```
 src/config.ts                          API URL, budget scope, refId, RPCs, vault list
 src/lib/tbi.ts                         the SDK client
-src/lib/queries.ts                     TanStack Query hooks around SDK reads, transaction polling, vault history
+src/lib/queries.ts                     TanStack Query hooks around SDK reads, transaction polling, vault history and activity
+src/lib/claims.ts                      claims sent this session that the API has not indexed yet
 src/lib/campaigns.ts                   campaign ↔ vault matching, status order
 src/lib/reward-groups.ts               rewards page rows, one per vault
 src/lib/vault-reads.ts                 on-chain vault metadata and positions (wagmi)
 src/lib/vault-history.ts               server-side daily share price, TVL and price history
+src/lib/vault-activity.ts              server-side latest deposits and withdrawals, from vault events
 src/lib/wagmi.ts                       wagmi config: Base + Base Sepolia, injected connector, cookie SSR
-src/app/                               pages: vault list, vault page, rewards; api/vaults/[slug]/history
-src/components/                        UI; claim-controls.tsx and tx-tracker.tsx hold the claim flow
+src/app/                               pages: vault list, vault page, rewards; api/vaults/[slug]/history, api/activity
+src/components/                        UI; claim-controls.tsx holds the claim flow, tx-tracker.tsx follows deposits
 scripts/check-sdk.ts                   terminal check of the SDK reads against the configured API
 ```
 

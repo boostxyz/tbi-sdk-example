@@ -36,6 +36,12 @@ export function formatUsd6(value: bigint | null | undefined, opts: { compact?: b
   return (opts.compact ? usdCompact : usdFull).format(usd);
 }
 
+/** A USD amount already in dollars, such as a token amount times a DefiLlama price. */
+export function formatUsdNumber(usd: number): string {
+  if (usd > 0 && usd < 0.01) return "<$0.01";
+  return usdFull.format(usd);
+}
+
 /** A raw token amount scaled by its decimals, trimmed for display. */
 export function formatToken(raw: bigint | null | undefined, decimals: number | null, maxFraction = 4) {
   if (raw === null || raw === undefined) return DASH;

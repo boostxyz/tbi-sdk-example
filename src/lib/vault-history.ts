@@ -1,7 +1,17 @@
 import { unstable_cache } from "next/cache";
-import { createPublicClient, erc20Abi, erc4626Abi, http, multicall3Abi } from "viem";
+import {
+  type Address,
+  BaseError,
+  ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
+  createPublicClient,
+  erc20Abi,
+  erc4626Abi,
+  multicall3Abi,
+} from "viem";
 import { base } from "viem/chains";
-import { appConfig, vaultBySlug } from "@/config";
+import { vaultBySlug } from "@/config";
+import { rpcTransport } from "./rpc";
 
 /** One daily sample of a vault, in plain numbers so it can be cached as JSON. */
 export interface VaultHistoryPoint {
@@ -25,12 +35,41 @@ export interface VaultHistory {
 const DAY = 86_400;
 const MAX_DAYS = 120;
 const APY_WINDOW = 7 * DAY;
+/** Days read at once, one multicall each, when a vault's history is read from scratch. */
 const CONCURRENCY = 6;
+/** How many days back to look for a stored day to extend before reading from scratch: the whole window. */
+const EXTEND_FROM_DAYS = MAX_DAYS;
 /** Extra decimals on the share amount priced, so `sharePrice` keeps precision for low-decimal shares. */
 const PRICE_SCALE_DECIMALS = 6;
 
-const client = createPublicClient({ chain: base, transport: http(appConfig.rpc[base.id]) });
+/**
+ * Base's public RPC, with the configured one taking what it refuses (see
+ * `rpcTransport`). When both refuse, the request is retried with backoff
+ * (0.5 s doubling, three times) rather than failing the read.
+ */
+const client = createPublicClient({
+  chain: base,
+  transport: rpcTransport(base.id, { retryCount: 3, retryDelay: 500 }),
+});
 const multicall3 = base.contracts.multicall3.address;
+
+/** RPC requests in flight at once across every vault, so even a cold start stays under an RPC's rate limit. */
+const MAX_IN_FLIGHT = 4;
+let inFlight = 0;
+const waiting: (() => void)[] = [];
+
+/** Runs an RPC request once fewer than `MAX_IN_FLIGHT` are running; a finished request hands its slot to the next. */
+async function limited<T>(request: () => Promise<T>): Promise<T> {
+  if (inFlight < MAX_IN_FLIGHT) inFlight++;
+  else await new Promise<void>((resolve) => waiting.push(resolve));
+  try {
+    return await request();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else inFlight--;
+  }
+}
 
 const GRID_STEP = 2_000_000n;
 
@@ -40,7 +79,7 @@ interface BlockStamp {
 }
 
 async function stampOf(blockNumber: bigint): Promise<BlockStamp> {
-  const block = await client.getBlock({ blockNumber });
+  const block = await limited(() => client.getBlock({ blockNumber }));
   return { number: block.number, timestamp: Number(block.timestamp) };
 }
 
@@ -101,13 +140,16 @@ interface LlamaPoint {
   price: number;
 }
 
-/** Daily USD prices from DefiLlama's coins API; an empty list when it has none or answers oddly. */
+/**
+ * Daily USD prices from DefiLlama's coins API, through Next's fetch cache for
+ * an hour; an empty list when it has none or answers oddly, a throw when it is down.
+ */
 async function fetchDailyPrices(assetAddress: string, days: number): Promise<LlamaPoint[]> {
   const key = `base:${assetAddress}`;
   const response = await fetch(`https://coins.llama.fi/chart/${key}?span=${days + 2}&period=1d`, {
     next: { revalidate: 3600 },
   });
-  if (!response.ok) return [];
+  if (!response.ok) throw new Error(`DefiLlama chart request failed with HTTP ${response.status}`);
   const body: unknown = await response.json();
   const coins = (body as { coins?: Record<string, { prices?: unknown }> } | null)?.coins;
   const entry = coins && Object.entries(coins).find(([k]) => k.toLowerCase() === key.toLowerCase())?.[1];
@@ -127,78 +169,191 @@ function nearestPrice(prices: LlamaPoint[], t: number): number | null {
 }
 
 /**
- * Samples one block per day, newest first, reading the vault's share price
- * (`convertToAssets`) and `totalAssets` in a single multicall per block, and
- * stops at the first day the vault did not exist yet.
+ * Whether a multicall result failed inside the contract (no code at that
+ * block, or a revert), which means the vault did not exist yet. viem marks a
+ * call failed too when the RPC request itself fails (a rate limit, a timeout);
+ * those must fail the read, so it is retried on a later request instead of
+ * being stored as the start of the vault's life.
  */
-async function computeVaultHistory(slug: string): Promise<VaultHistory> {
-  const vault = vaultBySlug(slug);
-  if (!vault) throw new Error(`Unknown vault ${slug}`);
+function failedInContract(error: Error): boolean {
+  return (
+    error instanceof BaseError &&
+    error.walk((cause) => cause instanceof ContractFunctionZeroDataError || cause instanceof ContractFunctionRevertedError) !==
+      null
+  );
+}
 
-  const [assetAddress, shareDecimals] = await client.multicall({
-    allowFailure: false,
-    contracts: [
-      { address: vault.address, abi: erc4626Abi, functionName: "asset" },
-      { address: vault.address, abi: erc4626Abi, functionName: "decimals" },
-    ],
-  });
-  const [assetSymbol, assetDecimals] = await client.multicall({
-    allowFailure: false,
-    contracts: [
-      { address: assetAddress, abi: erc20Abi, functionName: "symbol" },
-      { address: assetAddress, abi: erc20Abi, functionName: "decimals" },
-    ],
-  });
+interface Sample {
+  t: number;
+  sharePrice: number;
+  totalAssets: number;
+}
 
-  const head = await client.getBlock();
-  const latest = { number: head.number, timestamp: Number(head.timestamp) };
-  const dayTargets = Array.from({ length: MAX_DAYS + 1 }, (_, day) => latest.timestamp - day * DAY);
-  const dayBlocks = await blocksAt(latest, dayTargets);
+/** What the chain says about a vault up to one UTC midnight. None of it changes once read. */
+interface StoredSamples {
+  asset: { address: Address; symbol: string; decimals: number };
+  shareDecimals: number;
+  /** The UTC midnight (unix seconds) of the newest sample. */
+  day: number;
+  /** One per UTC midnight, oldest first, from the vault's first funded day, at most `MAX_DAYS + 1`. */
+  samples: Sample[];
+}
+
+class NotStored extends Error {}
+
+/**
+ * A vault's samples up to one UTC midnight, from Next's data cache. With
+ * `samples` it stores them; without, it only reads, and throws `NotStored`
+ * when that day was never stored. `unstable_cache` keys an entry by its
+ * callback's source and the key parts, so both uses share one entry. Entries
+ * never expire, since a past day's on-chain values never change. It must not
+ * be called inside another `unstable_cache`, which would skip the read.
+ */
+function storedSamples(slug: string, day: number, samples?: StoredSamples): Promise<StoredSamples> {
+  return unstable_cache(
+    async () => {
+      if (!samples) throw new NotStored();
+      return samples;
+    },
+    ["vault-samples-v1", slug, String(day)],
+    { revalidate: false },
+  )();
+}
+
+async function readStored(slug: string, day: number): Promise<StoredSamples | null> {
+  try {
+    return await storedSamples(slug, day);
+  } catch (error) {
+    if (error instanceof NotStored) return null;
+    throw error;
+  }
+}
+
+/** Reads one day's share price, TVL and block time at each of the given blocks; `null` where the vault did not exist. */
+async function sampleBlocks(
+  vault: Address,
+  shareDecimals: number,
+  assetDecimals: number,
+  blocks: readonly bigint[],
+): Promise<(Sample | null)[]> {
   const sharesPriced = 10n ** BigInt(shareDecimals + PRICE_SCALE_DECIMALS);
   const assetUnit = 10 ** assetDecimals;
-
-  const sampleDay = async (day: number) => {
-    const blockNumber = dayBlocks[day];
-    if (blockNumber === undefined || blockNumber <= 0n) return null;
-    try {
-      const [assets, total, timestamp] = await client.multicall({
-        blockNumber,
-        contracts: [
-          { address: vault.address, abi: erc4626Abi, functionName: "convertToAssets", args: [sharesPriced] },
-          { address: vault.address, abi: erc4626Abi, functionName: "totalAssets" },
-          { address: multicall3, abi: multicall3Abi, functionName: "getCurrentBlockTimestamp" },
-        ],
-      });
+  return Promise.all(
+    blocks.map(async (blockNumber) => {
+      if (blockNumber <= 0n) return null;
+      const [assets, total, timestamp] = await limited(() =>
+        client.multicall({
+          blockNumber,
+          contracts: [
+            { address: vault, abi: erc4626Abi, functionName: "convertToAssets", args: [sharesPriced] },
+            { address: vault, abi: erc4626Abi, functionName: "totalAssets" },
+            { address: multicall3, abi: multicall3Abi, functionName: "getCurrentBlockTimestamp" },
+          ],
+        }),
+      );
+      const failure = [assets, total, timestamp].find((result) => result.status === "failure");
+      if (failure?.status === "failure") {
+        if (failedInContract(failure.error)) return null;
+        throw failure.error;
+      }
       if (assets.status !== "success" || total.status !== "success" || timestamp.status !== "success") return null;
       return {
         t: Number(timestamp.result),
         sharePrice: Number(assets.result) / assetUnit / 10 ** PRICE_SCALE_DECIMALS,
         totalAssets: Number(total.result) / assetUnit,
       };
-    } catch {
-      return null;
-    }
-  };
+    }),
+  );
+}
 
-  const samples: { t: number; sharePrice: number; totalAssets: number }[] = [];
-  for (let day = 0; day <= MAX_DAYS; day += CONCURRENCY) {
-    const batch = await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, MAX_DAYS - day + 1) }, (_, i) => sampleDay(day + i)),
-    );
-    const firstGap = batch.indexOf(null);
-    samples.push(...(batch.slice(0, firstGap === -1 ? batch.length : firstGap) as typeof samples));
-    if (firstGap !== -1) break;
+async function latestBlock(): Promise<BlockStamp> {
+  const head = await limited(() => client.getBlock());
+  return { number: head.number, timestamp: Number(head.timestamp) };
+}
+
+/**
+ * A vault's history from scratch: its asset, then one sample per UTC midnight
+ * back from `day`, `CONCURRENCY` days at a time, stopping at the first day the
+ * vault did not exist. About one `eth_call` per day of history.
+ */
+async function readSamples(slug: string, day: number): Promise<StoredSamples> {
+  const vault = vaultBySlug(slug);
+  if (!vault) throw new Error(`Unknown vault ${slug}`);
+  const [assetAddress, shareDecimals] = await limited(() =>
+    client.multicall({
+      allowFailure: false,
+      contracts: [
+        { address: vault.address, abi: erc4626Abi, functionName: "asset" },
+        { address: vault.address, abi: erc4626Abi, functionName: "decimals" },
+      ],
+    }),
+  );
+  const [assetSymbol, assetDecimals] = await limited(() =>
+    client.multicall({
+      allowFailure: false,
+      contracts: [
+        { address: assetAddress, abi: erc20Abi, functionName: "symbol" },
+        { address: assetAddress, abi: erc20Abi, functionName: "decimals" },
+      ],
+    }),
+  );
+
+  const days = Array.from({ length: MAX_DAYS + 1 }, (_, i) => day - i * DAY);
+  const blocks = await blocksAt(await latestBlock(), days);
+  const newestFirst: Sample[] = [];
+  for (let i = 0; i < blocks.length; i += CONCURRENCY) {
+    const batch = await sampleBlocks(vault.address, shareDecimals, assetDecimals, blocks.slice(i, i + CONCURRENCY));
+    const gap = batch.indexOf(null);
+    newestFirst.push(...(batch.slice(0, gap === -1 ? batch.length : gap) as Sample[]));
+    if (gap !== -1) break;
   }
-  samples.sort((a, b) => a.t - b.t);
+  const samples = newestFirst.toReversed();
   const firstFunded = samples.findIndex((sample) => sample.totalAssets > 0);
   if (firstFunded > 0) samples.splice(0, firstFunded);
   if (samples.length === 0) throw new Error(`No on-chain history for ${slug}`);
 
-  const days = Math.ceil((samples[samples.length - 1]!.t - samples[0]!.t) / DAY) + 1;
-  const prices = await fetchDailyPrices(assetAddress, days).catch(() => []);
+  return {
+    asset: { address: assetAddress, symbol: assetSymbol, decimals: assetDecimals },
+    shareDecimals,
+    day,
+    samples,
+  };
+}
+
+/** A stored history extended with the UTC midnights after it, up to `day`: one `eth_call` per new day. */
+async function extendSamples(slug: string, stored: StoredSamples, day: number): Promise<StoredSamples> {
+  const vault = vaultBySlug(slug);
+  if (!vault) throw new Error(`Unknown vault ${slug}`);
+  const days = Array.from({ length: (day - stored.day) / DAY }, (_, i) => stored.day + (i + 1) * DAY);
+  const blocks = await blocksAt(await latestBlock(), days);
+  const added = await sampleBlocks(vault.address, stored.shareDecimals, stored.asset.decimals, blocks);
+  if (added.includes(null)) throw new Error(`${slug} could not be read on a day after its history began`);
+  return { ...stored, day, samples: [...stored.samples, ...(added as Sample[])].slice(-(MAX_DAYS + 1)) };
+}
+
+/**
+ * A vault's samples up to `day`: stored when this day was already read,
+ * else the newest stored day within `EXTEND_FROM_DAYS` extended to it, else
+ * read from scratch. Whatever is read is stored for later requests.
+ */
+async function samplesUpTo(slug: string, day: number): Promise<StoredSamples> {
+  const stored = await readStored(slug, day);
+  if (stored) return stored;
+  let samples: StoredSamples | undefined;
+  for (let back = 1; back <= EXTEND_FROM_DAYS && !samples; back++) {
+    const earlier = await readStored(slug, day - back * DAY);
+    if (earlier) samples = await extendSamples(slug, earlier, day);
+  }
+  return storedSamples(slug, day, samples ?? (await readSamples(slug, day)));
+}
+
+async function buildVaultHistory(slug: string): Promise<VaultHistory> {
+  const today = Math.floor(Date.now() / 1000 / DAY) * DAY;
+  const { asset, samples } = await samplesUpTo(slug, today);
+  const prices = await fetchDailyPrices(asset.address, samples.length);
 
   const points = samples.map((sample, i): VaultHistoryPoint => {
-    let base: (typeof samples)[number] | undefined;
+    let base: Sample | undefined;
     for (let j = i - 1; j >= 0; j--) {
       if (sample.t - samples[j]!.t >= APY_WINDOW) {
         base = samples[j];
@@ -212,8 +367,22 @@ async function computeVaultHistory(slug: string): Promise<VaultHistory> {
     return { ...sample, price: nearestPrice(prices, sample.t), apy };
   });
 
-  return { asset: { symbol: assetSymbol, decimals: assetDecimals }, points };
+  return { asset: { symbol: asset.symbol, decimals: asset.decimals }, points };
 }
 
-/** Cached for an hour per vault, so page views don't each replay ~50 archive reads on the public RPC. */
-export const getVaultHistory = unstable_cache(computeVaultHistory, ["vault-history-v5"], { revalidate: 3600 });
+const building = new Map<string, Promise<VaultHistory>>();
+
+/**
+ * Daily share price, TVL, price and trailing APY for one vault, sampled at
+ * each UTC midnight. A day's on-chain samples are read once and stored for
+ * good, so a request costs no RPC calls once today is stored, one new day per
+ * vault a day after that, and the full history only on an empty cache.
+ * Requests for a vault whose history is being built share that build.
+ */
+export function getVaultHistory(slug: string): Promise<VaultHistory> {
+  const running = building.get(slug);
+  if (running) return running;
+  const build = buildVaultHistory(slug).finally(() => building.delete(slug));
+  building.set(slug, build);
+  return build;
+}
