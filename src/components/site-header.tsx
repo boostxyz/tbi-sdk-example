@@ -25,9 +25,9 @@ export function SiteHeader() {
   const pathname = usePathname();
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-ink">
-      <div className="mx-auto flex h-14 max-w-[1180px] items-center gap-8 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-[1180px] items-center gap-5 px-4 sm:gap-8 sm:px-6">
         <Wordmark />
-        <nav className="flex h-full items-stretch gap-6">
+        <nav className="flex h-full items-stretch gap-4 sm:gap-6">
           {NAV.map((item) => {
             const active = item.match(pathname);
             return (

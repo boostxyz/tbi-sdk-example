@@ -36,7 +36,7 @@ function Amount({ raw, usd, token, tone }: { raw: bigint | null; usd: bigint | n
 }
 
 const ROW_GRID =
-  "grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.3fr)] md:items-start md:gap-4";
+  "grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.3fr)] md:items-start md:gap-4";
 
 function RewardRow({
   group,
@@ -51,7 +51,7 @@ function RewardRow({
 
   return (
     <div className={`${ROW_GRID} border-b border-line px-4 py-4 last:border-b-0`}>
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="col-span-2 flex min-w-0 items-center gap-3 md:col-span-1">
         <VaultLogo logo={group.vault?.logo} />
         <div className="flex min-w-0 flex-col gap-1">
           {group.vault ? (
@@ -87,7 +87,9 @@ function RewardRow({
       <Cell label="Claimed">
         <Amount raw={group.claimed} usd={group.claimedUsd} token={group.token} />
       </Cell>
-      <ClaimButton group={group} claimable={claimable} readOnly={readOnly} />
+      <div className="col-span-2 md:col-span-1">
+        <ClaimButton group={group} claimable={claimable} readOnly={readOnly} />
+      </div>
     </div>
   );
 }
@@ -192,8 +194,8 @@ export function RewardsDashboard({ watch }: { watch?: Address }) {
       )}
       {error && <ErrorNote>{describeError(error)}</ErrorNote>}
 
-      <div className="grid gap-px border border-line bg-line md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-3 bg-ink px-4 py-4">
+      <div className="grid grid-cols-2 gap-px border border-line bg-line md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="col-span-2 flex flex-col gap-3 bg-ink px-4 py-4 md:col-span-1">
           <span className="label">Claimable now</span>
           {loaded ? (
             <span className="num text-[30px] leading-none font-medium text-lime">{formatUsd6(claimableNowUsd)}</span>

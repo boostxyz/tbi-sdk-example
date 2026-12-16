@@ -75,7 +75,7 @@ export function RewardsCallout({
           </p>
         </div>
         {connected && summary && (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <span className="text-[13px] text-muted">
               You&apos;ve earned{" "}
               <span className="num text-fg">
@@ -84,7 +84,7 @@ export function RewardsCallout({
             </span>
             <Link
               href="/rewards"
-              className="inline-flex h-8 items-center bg-lime px-3 text-[12px] font-medium text-ink hover:bg-lime-deep"
+              className="inline-flex h-8 items-center bg-lime px-3 text-[12px] font-medium whitespace-nowrap text-ink hover:bg-lime-deep"
             >
               {summary.claimableNow !== null && summary.claimableNow > 0n
                 ? `Claim ${formatToken(summary.claimableNow, token.decimals, 2)} ${token.symbol}`

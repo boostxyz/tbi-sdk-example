@@ -84,11 +84,11 @@ export function WalletButton() {
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="flex h-8 items-center gap-2.5 rounded-[3px] border border-line-strong px-2.5 text-[12px] hover:border-fg/60"
+        className="flex h-8 items-center gap-2.5 rounded-[3px] border border-line-strong px-2.5 text-[12px] whitespace-nowrap hover:border-fg/60"
       >
         <span className="flex items-center gap-1.5 text-muted">
           <span className={cx("size-1.5", chain ? "bg-lime" : "bg-red")} />
-          {chain?.name ?? "Unsupported network"}
+          <span className="hidden sm:inline">{chain?.name ?? "Unsupported network"}</span>
         </span>
         <span className="num text-fg">{shortHex(address)}</span>
       </button>

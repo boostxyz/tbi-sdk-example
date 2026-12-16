@@ -7,7 +7,7 @@ import { formatUnits } from "viem";
 import { useConnection } from "wagmi";
 import { VAULTS } from "@/config";
 import { DASH, formatToken, formatUsd6, sumUsd, tokenToUsd6 } from "@/lib/format";
-import { summarizeRewards, useCampaigns, useLatestPrices, useUserRewards } from "@/lib/queries";
+import { latestPrice, summarizeRewards, useCampaigns, useUserRewards, useVaultHistories } from "@/lib/queries";
 import { useVaultsMeta, useVaultsOverview } from "@/lib/vault-reads";
 import { ClaimAllButton, nextUpdateText } from "./claim-controls";
 import { cx, Skeleton } from "./ui";
@@ -17,9 +17,19 @@ function positionUsd6(assets: bigint, decimals: number, price: number): bigint {
   return BigInt(Math.round(Number(formatUnits(assets, decimals)) * price * 1e6));
 }
 
-function Cell({ label, aside, children }: { label: string; aside?: ReactNode; children: ReactNode }) {
+function Cell({
+  label,
+  aside,
+  className,
+  children,
+}: {
+  label: string;
+  aside?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex min-h-[104px] flex-col gap-2 bg-ink px-4 py-4">
+    <div className={cx("flex flex-col gap-2 bg-ink px-4 py-4 sm:min-h-[104px]", className)}>
       <div className="flex items-center justify-between gap-3">
         <span className="label">{label}</span>
         {aside}
@@ -35,7 +45,7 @@ function UsdValue({ value, tone }: { value: bigint | null | undefined; tone?: "l
   return (
     <span
       className={cx(
-        "num text-[24px] leading-none font-medium",
+        "num text-[20px] leading-none font-medium sm:text-[24px]",
         value === null || value === 0n ? "text-dim" : tone === "lime" && "text-lime",
       )}
     >
@@ -57,7 +67,7 @@ export function PortfolioStrip() {
   const { overview, error: overviewError } = useVaultsOverview(address);
   const { meta } = useVaultsMeta();
   const held = VAULTS.filter((vault) => (overview.get(vault.slug)?.assets ?? 0n) > 0n);
-  const latest = useLatestPrices(held.map((vault) => vault.slug));
+  const latest = useVaultHistories(held.map((vault) => vault.slug));
   const summaries = useMemo(() => (rewards.data ? summarizeRewards(rewards.data.data) : undefined), [rewards.data]);
 
   if (!address) return null;
@@ -70,7 +80,7 @@ export function PortfolioStrip() {
   else if (positionsRead && !latest.isPending) {
     deposited = sumUsd(
       held.map((vault) => {
-        const price = latest.prices.get(vault.slug) ?? null;
+        const price = latestPrice(latest.histories.get(vault.slug));
         const decimals = meta.get(vault.slug)?.asset.decimals;
         const assets = overview.get(vault.slug)?.assets;
         return price === null || decimals === undefined || assets === undefined
@@ -97,7 +107,7 @@ export function PortfolioStrip() {
   const claimChains = [...new Set(rows.filter((s) => (s.claimableNow ?? 0n) > 0n).map((s) => s.id.chainId))];
 
   return (
-    <section aria-label="Your portfolio" className="grid gap-px border border-line bg-line sm:grid-cols-3">
+    <section aria-label="Your portfolio" className="grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-3">
       <Cell label="Your deposits">
         <UsdValue value={deposited} />
         {deposited !== undefined && (
@@ -120,6 +130,7 @@ export function PortfolioStrip() {
 
       <Cell
         label="Claimable now"
+        className="col-span-2 sm:col-span-1"
         aside={
           <Link href="/rewards" className="text-[12px] text-muted hover:text-lime">
             Rewards →

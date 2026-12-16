@@ -118,19 +118,26 @@ export function useVaultHistory(slug: string) {
   return useQuery(vaultHistoryQuery(slug));
 }
 
-/**
- * The latest daily USD price of each vault's underlying token, from the same
- * history route. `null` for a vault DefiLlama has no recent price for.
- */
-export function useLatestPrices(slugs: readonly string[]) {
+/** {@link useVaultHistory} for several vaults, keyed by slug; a vault still loading or failed is absent. */
+export function useVaultHistories(slugs: readonly string[]) {
   return useQueries({
     queries: slugs.map(vaultHistoryQuery),
     combine: (results) => ({
-      prices: new Map(slugs.map((slug, i) => [slug, results[i]?.data?.points.at(-1)?.price ?? null])),
+      histories: new Map(
+        slugs.flatMap((slug, i) => {
+          const data = results[i]?.data;
+          return data ? [[slug, data] as const] : [];
+        }),
+      ),
       isPending: results.some((result) => result.isPending),
       error: results.find((result) => result.error)?.error ?? null,
     }),
   });
+}
+
+/** The latest daily USD price of a vault's underlying token; `null` when DefiLlama has none. */
+export function latestPrice(history: VaultHistory | undefined): number | null {
+  return history?.points.at(-1)?.price ?? null;
 }
 
 const RECEIPT_POLL_MS = 3_000;
