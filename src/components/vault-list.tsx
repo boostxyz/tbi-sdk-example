@@ -13,6 +13,7 @@ import { type TokenInfo, useVaultsMeta, useVaultsOverview } from "@/lib/vault-re
 import { RewardsCredit, VaultApy } from "./apy";
 import { PortfolioStrip } from "./portfolio-strip";
 import { PriceSparkline } from "./price-sparkline";
+import { RewardsSeasonBanner } from "./rewards-season-banner";
 import { VaultLogo } from "./vault-logo";
 import { cx, ErrorNote, Skeleton } from "./ui";
 
@@ -91,6 +92,8 @@ export function VaultList() {
           )}
         </div>
       </div>
+
+      <RewardsSeasonBanner />
 
       <PortfolioStrip />
 
