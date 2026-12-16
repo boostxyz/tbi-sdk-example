@@ -76,7 +76,7 @@ The SDK is framework-agnostic. The app wraps its calls in TanStack Query hooks a
 | `claim.simulate`, `claim` | [`claim-controls.tsx`](src/components/claim-controls.tsx) `ClaimButton` | Claim one vault's rewards; the click dry-runs the claim before sending it, and a claim that would revert stops with its reason |
 | `claimAll.simulate`, `claimAll({ ids })` | `ClaimButton` | The same for a vault with more than one campaign (an ended one and a live one) |
 | `claimAll.simulate`, `claimAll({ chainId })` | `ClaimAllButton` | Claim everything claimable on a reward chain in one Multicall3 transaction |
-| `forwarder.quoteDeposit` | [`routed-deposit.tsx`](src/components/routed-deposit.tsx) | Prices a deposit paid with another token as the user types: what it deposits, price impact, route fee, time |
+| `forwarder.quoteDeposit` | [`routed-deposit.tsx`](src/components/routed-deposit.tsx) | Prices a deposit paid with another token as the user types: what it deposits, price impact, route fee |
 | `forwarder.buildRoutedDeposit` | `RoutedDeposit` | Builds that deposit fresh on click: an approval when needed, then one transaction that swaps and deposits for the user |
 | `transactions.status(chainId, hash, { address, campaignId })` | `useTransactionStatus`, [`tx-tracker.tsx`](src/components/tx-tracker.tsx) | Follows deposits: the receipt, then whether the deposit is earning |
 

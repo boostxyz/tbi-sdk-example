@@ -168,7 +168,6 @@ export function RoutedDeposit({
               <Row label="Price impact">{(Number(quote.data.priceImpactBps) / 100).toFixed(2)}%</Row>
             )}
             {quote.data.bridgeFeeUsd !== null && <Row label="Route fee">{formatUsd6(quote.data.bridgeFeeUsd)}</Row>}
-            {quote.data.estimatedTimeSeconds !== null && <Row label="Takes about">{quote.data.estimatedTimeSeconds}s</Row>}
           </>
         ) : (
           <Row label="You receive about">{DASH}</Row>
