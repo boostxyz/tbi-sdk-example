@@ -17,11 +17,13 @@ import { chainName } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
 import { DASH, formatToken } from "@/lib/format";
 import type { TrackedTx } from "@/lib/queries";
+import { useOnChain } from "@/lib/use-on-chain";
 import type { useVaultPosition, VaultMeta } from "@/lib/vault-reads";
+import { ActionError } from "./action-error";
 import { AmountInput, parseAmount } from "./amount-input";
-import { NetworkGate } from "./network-gate";
 import { TxTracker } from "./tx-tracker";
 import { Button, cx, ErrorNote, ExternalLink, Note, Skeleton } from "./ui";
+import { WalletGate } from "./wallet-gate";
 
 type Position = ReturnType<typeof useVaultPosition>;
 
@@ -150,6 +152,7 @@ function DepositForm({ vault, meta, position, campaign }: FormProps) {
   const amount = parseAmount(input, meta.asset.decimals);
   const { tx, track, onSettled } = useTrackedVaultTx(vault, campaign, position);
 
+  const { isSwitching, switchError, switchThen } = useOnChain(vault.chainId);
   const approve = useWriteContract();
   const approval = useWaitForTransactionReceipt({ hash: approve.data, chainId: vault.chainId });
   const deposit = useWriteContract();
@@ -207,58 +210,65 @@ function DepositForm({ vault, meta, position, campaign }: FormProps) {
       </div>
       {insufficient && <ErrorNote>Amount is more than your {meta.asset.symbol} balance.</ErrorNote>}
 
-      <NetworkGate chainId={vault.chainId} purpose="deposit">
+      <WalletGate purpose="deposit">
         {needsApproval ? (
           <Button
             className="w-full"
-            disabled={!canAct || approve.isPending || approval.isLoading}
+            disabled={!canAct || isSwitching || approve.isPending || approval.isLoading}
             onClick={() =>
-              approve.mutate({
-                chainId: vault.chainId,
-                address: meta.asset.address,
-                abi: erc20Abi,
-                functionName: "approve",
-                args: [vault.address, amount!],
-              })
+              switchThen(() =>
+                approve.mutate({
+                  chainId: vault.chainId,
+                  address: meta.asset.address,
+                  abi: erc20Abi,
+                  functionName: "approve",
+                  args: [vault.address, amount!],
+                }),
+              )
             }
           >
-            {approve.isPending
-              ? "Confirm in wallet…"
-              : approval.isLoading
-                ? "Approving…"
-                : `Approve ${input || "0"} ${meta.asset.symbol}`}
+            {isSwitching
+              ? "Switching network…"
+              : approve.isPending
+                ? "Confirm in wallet…"
+                : approval.isLoading
+                  ? "Approving…"
+                  : `Approve ${input || "0"} ${meta.asset.symbol}`}
           </Button>
         ) : (
           <Button
             className="w-full"
-            disabled={!canAct || deposit.isPending || allowance === undefined}
+            disabled={!canAct || isSwitching || deposit.isPending || allowance === undefined}
             onClick={() =>
-              deposit.mutate(
-                {
-                  chainId: vault.chainId,
-                  address: vault.address,
-                  abi: erc4626Abi,
-                  functionName: "deposit",
-                  args: [amount!, address as Address],
-                },
-                {
-                  onSuccess: (hash) => {
-                    track(hash);
-                    setInput("");
-                    approve.reset();
+              switchThen(() =>
+                deposit.mutate(
+                  {
+                    chainId: vault.chainId,
+                    address: vault.address,
+                    abi: erc4626Abi,
+                    functionName: "deposit",
+                    args: [amount!, address as Address],
                   },
-                },
+                  {
+                    onSuccess: (hash) => {
+                      track(hash);
+                      setInput("");
+                      approve.reset();
+                    },
+                  },
+                ),
               )
             }
           >
-            {deposit.isPending ? "Confirm in wallet…" : "Deposit"}
+            {isSwitching ? "Switching network…" : deposit.isPending ? "Confirm in wallet…" : "Deposit"}
           </Button>
         )}
-      </NetworkGate>
+      </WalletGate>
 
-      {approve.error && <ErrorNote>{describeError(approve.error)}</ErrorNote>}
+      <ActionError error={switchError} />
+      <ActionError error={approve.error} />
       {approval.data?.status === "reverted" && <ErrorNote>The approval reverted.</ErrorNote>}
-      {deposit.error && <ErrorNote>{describeError(deposit.error)}</ErrorNote>}
+      <ActionError error={deposit.error} />
       {tx && (
         <TxTracker
           key={tx.hash}
@@ -298,6 +308,7 @@ function WithdrawForm({ vault, meta, position, campaign }: FormProps) {
   const [max, setMax] = useState(false);
   const amount = parseAmount(input, meta.asset.decimals);
   const { tx, track, onSettled } = useTrackedVaultTx(vault, campaign, position);
+  const { isSwitching, switchError, switchThen } = useOnChain(vault.chainId);
   const redeem = useWriteContract();
 
   const sharesForAmount = useReadContract({
@@ -390,25 +401,35 @@ function WithdrawForm({ vault, meta, position, campaign }: FormProps) {
       )}
       {simulation.error && ready && <ErrorNote>This withdrawal would fail: {describeError(simulation.error)}</ErrorNote>}
 
-      <NetworkGate chainId={vault.chainId} purpose="withdraw">
+      <WalletGate purpose="withdraw">
         <Button
           className="w-full"
-          disabled={!simulation.data || redeem.isPending}
-          onClick={() =>
-            simulation.data &&
-            redeem.mutate(simulation.data.request, {
-              onSuccess: (hash) => {
-                track(hash);
-                setInput("");
-                setMax(false);
-              },
-            })
-          }
+          disabled={!simulation.data || isSwitching || redeem.isPending}
+          onClick={() => {
+            const request = simulation.data?.request;
+            if (!request) return;
+            switchThen(() =>
+              redeem.mutate(request, {
+                onSuccess: (hash) => {
+                  track(hash);
+                  setInput("");
+                  setMax(false);
+                },
+              }),
+            );
+          }}
         >
-          {redeem.isPending ? "Confirm in wallet…" : queued ? "Queue withdrawal" : "Withdraw"}
+          {isSwitching
+            ? "Switching network…"
+            : redeem.isPending
+              ? "Confirm in wallet…"
+              : queued
+                ? "Queue withdrawal"
+                : "Withdraw"}
         </Button>
-      </NetworkGate>
-      {redeem.error && <ErrorNote>{describeError(redeem.error)}</ErrorNote>}
+      </WalletGate>
+      <ActionError error={switchError} />
+      <ActionError error={redeem.error} />
       {tx && (
         <TxTracker
           key={tx.hash}

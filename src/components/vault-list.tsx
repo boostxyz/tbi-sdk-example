@@ -10,6 +10,8 @@ import { DASH, formatCompact, formatToken, formatUsd6 } from "@/lib/format";
 import { useCampaigns } from "@/lib/queries";
 import { type TokenInfo, useVaultsMeta, useVaultsOverview } from "@/lib/vault-reads";
 import { RewardsCredit, VaultApy } from "./apy";
+import { PortfolioStrip } from "./portfolio-strip";
+import { VaultLogo } from "./vault-logo";
 import { ErrorNote, Skeleton } from "./ui";
 
 /**
@@ -71,6 +73,8 @@ export function VaultList() {
         </div>
       </div>
 
+      <PortfolioStrip />
+
       {campaigns.error && <ErrorNote>Could not load APYs: {describeError(campaigns.error)}</ErrorNote>}
 
       <div className="overflow-x-auto border border-line">
@@ -88,11 +92,14 @@ export function VaultList() {
               href={`/vaults/${vault.slug}`}
               className={`${GRID} group border-b border-line px-4 py-4 last:border-b-0 hover:bg-raised`}
             >
-              <div className="flex min-w-0 flex-col gap-1">
-                <span className="truncate text-[15px] font-medium group-hover:text-lime">{vault.name}</span>
-                <span className="num truncate text-[11px] text-dim">
-                  {info ? info.asset.symbol : "…"} · {chainName(vault.chainId)}
-                </span>
+              <div className="flex min-w-0 items-center gap-3">
+                <VaultLogo logo={vault.logo} />
+                <div className="flex min-w-0 flex-col gap-1">
+                  <span className="truncate text-[15px] font-medium group-hover:text-lime">{vault.name}</span>
+                  <span className="num truncate text-[11px] text-dim">
+                    {info ? info.asset.symbol : "…"} · {chainName(vault.chainId)}
+                  </span>
+                </div>
               </div>
               {campaigns.isPending ? <Skeleton className="h-5 w-32" /> : <VaultApy campaign={campaign} />}
               <span className="num">

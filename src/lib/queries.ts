@@ -6,7 +6,7 @@ import type {
   TokenMeta,
   UserCampaignReward,
 } from "@boostxyz/tbi-sdk";
-import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useInfiniteQuery, useQueries, useQuery } from "@tanstack/react-query";
 import type { Address, Hex } from "viem";
 import { campaignKey, LISTED_STATUSES } from "./campaigns";
 import type { VaultHistory } from "./vault-history";
@@ -102,8 +102,8 @@ export function useClaimHistory(user: Address | undefined) {
 }
 
 /** Daily vault history from this app's own route handler (`/api/vaults/[slug]/history`). */
-export function useVaultHistory(slug: string) {
-  return useQuery({
+const vaultHistoryQuery = (slug: string) =>
+  queryOptions({
     queryKey: ["vault-history", slug],
     queryFn: async ({ signal }): Promise<VaultHistory> => {
       const response = await fetch(`/api/vaults/${slug}/history`, { signal });
@@ -112,6 +112,24 @@ export function useVaultHistory(slug: string) {
     },
     staleTime: 10 * 60_000,
     retry: 1,
+  });
+
+export function useVaultHistory(slug: string) {
+  return useQuery(vaultHistoryQuery(slug));
+}
+
+/**
+ * The latest daily USD price of each vault's underlying token, from the same
+ * history route. `null` for a vault DefiLlama has no recent price for.
+ */
+export function useLatestPrices(slugs: readonly string[]) {
+  return useQueries({
+    queries: slugs.map(vaultHistoryQuery),
+    combine: (results) => ({
+      prices: new Map(slugs.map((slug, i) => [slug, results[i]?.data?.points.at(-1)?.price ?? null])),
+      isPending: results.some((result) => result.isPending),
+      error: results.find((result) => result.error)?.error ?? null,
+    }),
   });
 }
 

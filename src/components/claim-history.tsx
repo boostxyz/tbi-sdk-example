@@ -2,12 +2,14 @@
 
 import type { Campaign } from "@boostxyz/tbi-sdk";
 import type { Address } from "viem";
-import { rewardLabel, sameCampaign } from "@/lib/campaigns";
+import { VAULTS } from "@/config";
+import { rewardLabel, sameCampaign, vaultForCampaign } from "@/lib/campaigns";
 import { explorerUrl } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
 import { formatDateUtc, formatToken, shortHex } from "@/lib/format";
 import { useClaimHistory } from "@/lib/queries";
 import { Button, ErrorNote, ExternalLink, SectionTitle, Skeleton } from "./ui";
+import { VaultLogo } from "./vault-logo";
 
 const GRID = "grid grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-4";
 
@@ -47,7 +49,10 @@ export function ClaimHistory({ address, campaigns }: { address: Address; campaig
                   className={`${GRID} border-b border-line px-4 py-3 last:border-b-0`}
                 >
                   <span className="num text-[12px] text-muted">{formatDateUtc(entry.claimedAt)}</span>
-                  <span className="truncate">{campaign ? rewardLabel(campaign) : "Vault"}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <VaultLogo logo={campaign ? vaultForCampaign(VAULTS, campaign)?.logo : undefined} size={20} />
+                    <span className="truncate">{campaign ? rewardLabel(campaign) : "Vault"}</span>
+                  </span>
                   <span className="num">
                     {formatToken(entry.amount, entry.rewardToken.decimals)}{" "}
                     <span className="text-[11px] text-muted">{entry.rewardToken.symbol}</span>

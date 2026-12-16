@@ -1,16 +1,17 @@
 "use client";
 
-import type { Campaign, Claimability } from "@boostxyz/tbi-sdk";
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Campaign, Claimability, TbiClaimAllSimulationResult } from "@boostxyz/tbi-sdk";
+import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useState } from "react";
-import { useConnection, useSwitchChain, useWalletClient } from "wagmi";
+import type { Hex, WalletClient } from "viem";
+import { useConnection } from "wagmi";
 import { campaignKey } from "@/lib/campaigns";
-import { asAppChainId, chainName } from "@/lib/chains";
-import { describeError } from "@/lib/errors";
 import { formatToken, unixToDate } from "@/lib/format";
 import type { CampaignRewardSummary, TrackedTx } from "@/lib/queries";
 import type { RewardGroup } from "@/lib/reward-groups";
 import { tbi } from "@/lib/tbi";
+import { useOnChain } from "@/lib/use-on-chain";
+import { ActionError } from "./action-error";
 import { TxTracker } from "./tx-tracker";
 import { Button } from "./ui";
 
@@ -42,23 +43,9 @@ function refreshRewards(queryClient: QueryClient) {
     ["tbi", "claim-statuses"],
     ["tbi", "claim-history"],
     ["tbi", "campaigns"],
-    ["tbi", "claim-simulation"],
   ]) {
     void queryClient.invalidateQueries({ queryKey: key });
   }
-}
-
-/**
- * The connected wallet on a reward chain. The SDK's claim helpers take a viem
- * `WalletClient`, and its simulations run on the wallet's own network, so
- * both only work once the wallet is on the reward chain.
- */
-function useRewardChainWallet(rewardChainId: number) {
-  const { address, chainId } = useConnection();
-  const target = asAppChainId(rewardChainId);
-  const onChain = target !== undefined && chainId === target;
-  const { data: walletClient } = useWalletClient({ chainId: target, query: { enabled: onChain } });
-  return { address, target, onChain, walletClient: onChain ? walletClient : undefined };
 }
 
 function ReasonButton({ children }: { children: ReactNode }) {
@@ -69,35 +56,75 @@ function ReasonButton({ children }: { children: ReactNode }) {
   );
 }
 
-function SwitchButton({ target }: { target: number }) {
-  const switchChain = useSwitchChain();
-  const chainId = asAppChainId(target);
+type ClaimStep = "switch" | "check" | "sign";
+
+const STEP_LABEL: Record<ClaimStep, string> = {
+  switch: "Switching network…",
+  check: "Checking claim…",
+  sign: "Confirm in wallet…",
+};
+
+interface ClaimCalls {
+  simulate: (walletClient: WalletClient) => Promise<{ willSucceed: boolean; revertReason?: string }>;
+  send: (walletClient: WalletClient) => Promise<Hex>;
+}
+
+/** A claim-all dry run that found no claims fails, instead of succeeding with nothing to send. */
+function nothingToClaim(result: TbiClaimAllSimulationResult): Pick<TbiClaimAllSimulationResult, "willSucceed" | "revertReason"> {
+  if (result.claims.length > 0) return result;
+  return { willSucceed: false, revertReason: result.revertReason ?? "nothing to claim" };
+}
+
+/**
+ * A claim run from one click: switch the wallet to the reward chain if it is
+ * on another one, dry-run the claim with the SDK's `simulate` so one that
+ * would revert stops with its reason before the wallet asks to sign, then
+ * send it. Both run through the wallet, so the switch comes first.
+ */
+function useClaimFlow(rewardChainId: number, onSent: (hash: Hex) => void) {
+  const { needsSwitch, walletClient } = useOnChain(rewardChainId);
+  const [step, setStep] = useState<ClaimStep>("check");
+  const mutation = useMutation({
+    mutationFn: async (calls: ClaimCalls) => {
+      setStep(needsSwitch ? "switch" : "check");
+      const client = await walletClient();
+      setStep("check");
+      const preview = await calls.simulate(client);
+      if (!preview.willSucceed) throw new Error(`Can't claim: ${preview.revertReason ?? "the claim would revert"}`);
+      setStep("sign");
+      return calls.send(client);
+    },
+    onSuccess: onSent,
+  });
+  return { run: mutation.mutate, busy: mutation.isPending ? STEP_LABEL[step] : null, error: mutation.error };
+}
+
+function ClaimAction({
+  label,
+  busy,
+  error,
+  onClick,
+  size,
+}: {
+  label: string;
+  busy: string | null;
+  error: Error | null;
+  onClick: () => void;
+  size?: "sm";
+}) {
   return (
     <div className="flex flex-col gap-1">
-      <Button
-        size="sm"
-        variant="secondary"
-        className="w-full"
-        disabled={!chainId || switchChain.isPending}
-        onClick={() => chainId && switchChain.mutate({ chainId })}
-      >
-        {switchChain.isPending ? "Check your wallet…" : `Switch to ${chainName(target)} to claim`}
+      <Button size={size} className="w-full" disabled={busy !== null} onClick={onClick}>
+        {busy ?? label}
       </Button>
-      {switchChain.error && <p className="text-[11px] text-red">{describeError(switchChain.error)}</p>}
+      <ActionError error={error} compact />
     </div>
   );
 }
 
-interface ClaimPreview {
-  willSucceed: boolean;
-  revertReason: string | undefined;
-  amount: bigint;
-}
-
 /**
- * Claims one vault's rewards. Once the wallet is on the reward chain the
- * claim is dry-run automatically and the button is labelled with what it
- * would pay, or disabled with why not. A single campaign goes through
+ * Claims one vault's rewards. The label comes from the API's `claimableNow`;
+ * the click runs {@link useClaimFlow}. A single campaign goes through
  * `tbi.claim.simulate` / `tbi.claim`; a vault with several (an ended one and
  * a live one) goes through `tbi.claimAll.simulate` / `tbi.claimAll({ ids })`.
  */
@@ -111,49 +138,22 @@ export function ClaimButton({
   readOnly?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const { address, onChain, walletClient } = useRewardChainWallet(group.rewardChainId);
+  const { address } = useConnection();
   const [tx, setTx] = useState<TrackedTx | null>(null);
-  const { token } = group;
-  const claimableNow = group.claimableNow ?? 0n;
   const ids = claimable.map((c) => c.id);
   const single = ids.length === 1 ? ids[0] : undefined;
-
-  const simulation = useQuery({
-    queryKey: ["tbi", "claim-simulation", ids.map(campaignKey), address ?? null, claimableNow.toString()],
-    queryFn: async (): Promise<ClaimPreview> => {
-      if (!single) {
-        const result = await tbi.claimAll.simulate({ walletClient: walletClient!, address: address!, ids });
-        return {
-          willSucceed: result.willSucceed,
-          revertReason: result.revertReason,
-          amount: result.claims.reduce((sum, line) => sum + line.amount, 0n),
-        };
-      }
-      const result = await tbi.claim.simulate({ walletClient: walletClient!, id: single, address: address! });
-      return { willSucceed: result.willSucceed, revertReason: result.revertReason, amount: result.amountClaimable };
-    },
-    enabled: !readOnly && !!walletClient && !!address && ids.length > 0,
-    staleTime: 30_000,
-    retry: false,
-  });
-
-  const claim = useMutation({
-    mutationFn: async () =>
-      single
-        ? (await tbi.claim({ walletClient: walletClient!, id: single, address: address! })).hash
-        : (await tbi.claimAll({ walletClient: walletClient!, address: address!, ids })).hash,
-    onSuccess: (hash) =>
-      setTx({
-        chainId: group.rewardChainId,
-        hash,
-        watch: single ? { address: address!, campaignId: single } : undefined,
-        sentAt: Date.now(),
-      }),
-  });
+  const flow = useClaimFlow(group.rewardChainId, (hash) =>
+    setTx({
+      chainId: group.rewardChainId,
+      hash,
+      watch: single && address ? { address, campaignId: single } : undefined,
+      sentAt: Date.now(),
+    }),
+  );
   const onSettled = useCallback(() => refreshRewards(queryClient), [queryClient]);
 
   if (tx) return <TxTracker tx={tx} label="Claim" onSettled={onSettled} />;
-  if (readOnly) return null;
+  if (readOnly || !address) return null;
   if (group.claimableNow === null) return <ReasonButton>Claim unavailable right now</ReasonButton>;
 
   if (ids.length === 0) {
@@ -165,30 +165,34 @@ export function ClaimButton({
     return <ReasonButton>{hasPending && next ? `Nothing to claim yet — ${next}` : "Nothing to claim"}</ReasonButton>;
   }
 
-  if (!onChain) return <SwitchButton target={group.rewardChainId} />;
-  if (simulation.isPending) return <ReasonButton>Checking claim…</ReasonButton>;
-  if (simulation.error) return <ReasonButton>Can&apos;t check this claim: {describeError(simulation.error)}</ReasonButton>;
-
-  const preview = simulation.data;
-  if (!preview.willSucceed || preview.amount === 0n) {
-    return <ReasonButton>Can&apos;t claim: {preview.revertReason ?? "nothing to claim"}</ReasonButton>;
-  }
-
   return (
-    <div className="flex flex-col gap-1">
-      <Button size="sm" className="w-full" disabled={claim.isPending} onClick={() => claim.mutate()}>
-        {claim.isPending ? "Confirm in wallet…" : `Claim ${formatToken(preview.amount, token.decimals)} ${token.symbol}`}
-      </Button>
-      {claim.error && <p className="text-[11px] text-red">{describeError(claim.error)}</p>}
-    </div>
+    <ClaimAction
+      size="sm"
+      label={`Claim ${formatToken(group.claimableNow, group.token.decimals)} ${group.token.symbol}`}
+      busy={flow.busy}
+      error={flow.error}
+      onClick={() =>
+        flow.run(
+          single
+            ? {
+                simulate: (walletClient) => tbi.claim.simulate({ walletClient, id: single, address }),
+                send: async (walletClient) => (await tbi.claim({ walletClient, id: single, address })).hash,
+              }
+            : {
+                simulate: async (walletClient) => nothingToClaim(await tbi.claimAll.simulate({ walletClient, address, ids })),
+                send: async (walletClient) => (await tbi.claimAll({ walletClient, address, ids })).hash,
+              },
+        )
+      }
+    />
   );
 }
 
 /**
- * Claims every vault on one reward chain in a single transaction. Dry-run
- * with `tbi.claimAll.simulate` as soon as the wallet is on the reward chain;
- * `tbi.claimAll({ chainId })` finds the claimable campaigns within the
- * client's scope itself.
+ * Claims every vault on one reward chain in a single transaction. The label
+ * adds up the API's `claimableNow`; the click runs {@link useClaimFlow} with
+ * `tbi.claimAll.simulate` / `tbi.claimAll({ chainId })`, which find the
+ * claimable campaigns within the client's scope themselves.
  */
 export function ClaimAllButton({
   rewardChainId,
@@ -202,31 +206,18 @@ export function ClaimAllButton({
   readOnly?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const { address, onChain, walletClient } = useRewardChainWallet(rewardChainId);
+  const { address } = useConnection();
   const [tx, setTx] = useState<TrackedTx | null>(null);
+  const flow = useClaimFlow(rewardChainId, (hash) => setTx({ chainId: rewardChainId, hash, sentAt: Date.now() }));
+  const onSettled = useCallback(() => refreshRewards(queryClient), [queryClient]);
 
   const onThisChain = campaigns.filter((c) => c.id.chainId === rewardChainId);
   const claimable = onThisChain
-    .map((c) => ({ campaign: c, summary: summaries.get(campaignKey(c.id)) }))
-    .filter(({ summary }) => (summary?.claimableNow ?? 0n) > 0n);
-  const fingerprint = claimable.map(({ campaign, summary }) => `${campaignKey(campaign.id)}=${summary?.claimableNow}`);
-
-  const simulation = useQuery({
-    queryKey: ["tbi", "claim-simulation", "all", rewardChainId, address ?? null, fingerprint],
-    queryFn: () => tbi.claimAll.simulate({ walletClient: walletClient!, address: address!, chainId: rewardChainId }),
-    enabled: !readOnly && !!walletClient && !!address && claimable.length > 0,
-    staleTime: 30_000,
-    retry: false,
-  });
-
-  const claimAll = useMutation({
-    mutationFn: () => tbi.claimAll({ walletClient: walletClient!, address: address!, chainId: rewardChainId }),
-    onSuccess: ({ hash }) => setTx({ chainId: rewardChainId, hash, sentAt: Date.now() }),
-  });
-  const onSettled = useCallback(() => refreshRewards(queryClient), [queryClient]);
+    .map((c) => ({ campaign: c, amount: summaries.get(campaignKey(c.id))?.claimableNow ?? 0n }))
+    .filter(({ amount }) => amount > 0n);
 
   if (tx) return <TxTracker tx={tx} label="Claim all" onSettled={onSettled} />;
-  if (readOnly) return null;
+  if (readOnly || !address) return null;
 
   if (claimable.length === 0) {
     const next = onThisChain
@@ -238,31 +229,26 @@ export function ClaimAllButton({
     return <ReasonButton>{next ? `Nothing to claim yet — next update ~${when(next)}` : "Nothing to claim yet"}</ReasonButton>;
   }
 
-  if (!onChain) return <SwitchButton target={rewardChainId} />;
-  if (simulation.isPending) return <ReasonButton>Checking claim…</ReasonButton>;
-  if (simulation.error) return <ReasonButton>Can&apos;t check this claim: {describeError(simulation.error)}</ReasonButton>;
-
-  const preview = simulation.data;
-  if (!preview.willSucceed || preview.claims.length === 0) {
-    return <ReasonButton>Can&apos;t claim: {preview.revertReason ?? "nothing to claim"}</ReasonButton>;
-  }
-
-  const tokens = new Set(
-    preview.claims.map((line) => onThisChain.find((c) => campaignKey(c.id) === campaignKey(line.id))?.rewardToken.address),
-  );
-  const token = onThisChain.find((c) => campaignKey(c.id) === campaignKey(preview.claims[0]!.id))?.rewardToken;
-  const total = preview.claims.reduce((sum, line) => sum + line.amount, 0n);
+  const tokens = new Set(claimable.map(({ campaign }) => campaign.rewardToken.address.toLowerCase()));
+  const token = claimable[0]!.campaign.rewardToken;
+  const total = claimable.reduce((sum, { amount }) => sum + amount, 0n);
   const label =
-    tokens.size === 1 && token
+    tokens.size === 1
       ? `Claim all · ${formatToken(total, token.decimals)} ${token.symbol}`
-      : `Claim all (${preview.claims.length})`;
+      : `Claim all (${claimable.length})`;
 
   return (
-    <div className="flex flex-col gap-1">
-      <Button className="w-full" disabled={claimAll.isPending} onClick={() => claimAll.mutate()}>
-        {claimAll.isPending ? "Confirm in wallet…" : label}
-      </Button>
-      {claimAll.error && <p className="text-[11px] text-red">{describeError(claimAll.error)}</p>}
-    </div>
+    <ClaimAction
+      label={label}
+      busy={flow.busy}
+      error={flow.error}
+      onClick={() =>
+        flow.run({
+          simulate: async (walletClient) =>
+            nothingToClaim(await tbi.claimAll.simulate({ walletClient, address, chainId: rewardChainId })),
+          send: async (walletClient) => (await tbi.claimAll({ walletClient, address, chainId: rewardChainId })).hash,
+        })
+      }
+    />
   );
 }

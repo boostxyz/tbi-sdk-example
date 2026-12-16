@@ -1,5 +1,6 @@
 import { type Address, getAddress } from "viem";
 import { base, baseSepolia } from "viem/chains";
+import { LOGOS, type LogoMark } from "@/lib/logos";
 
 /**
  * Every knob the example reads lives here. Each value has a default that
@@ -46,6 +47,8 @@ export type WithdrawMode = "redeem" | "redeem-or-queue" | "external";
 export interface VaultDefinition {
   slug: string;
   name: string;
+  /** Brand mark shown beside the vault's name. */
+  logo: LogoMark;
   chainId: typeof base.id;
   address: Address;
   withdraw: WithdrawMode;
@@ -57,6 +60,7 @@ export const VAULTS: readonly VaultDefinition[] = [
   {
     slug: "nvidia-supervault",
     name: "NVIDIA SuperVault",
+    logo: LOGOS.nvidia,
     chainId: base.id,
     address: "0xC441A2cc3a528B6312740448a70cC4D40F4d7BfC",
     withdraw: "external",
@@ -65,6 +69,7 @@ export const VAULTS: readonly VaultDefinition[] = [
   {
     slug: "alphabet-supervault",
     name: "Alphabet SuperVault",
+    logo: LOGOS.google,
     chainId: base.id,
     address: "0x363600AC7173e8D91BcfEe68D711bb93E992c110",
     withdraw: "external",
@@ -73,6 +78,7 @@ export const VAULTS: readonly VaultDefinition[] = [
   {
     slug: "tesla-supervault",
     name: "Tesla SuperVault",
+    logo: LOGOS.tesla,
     chainId: base.id,
     address: "0xaF0EdF09eC7f9357292F6bc6445a09Aa84a31FA7",
     withdraw: "external",
@@ -81,6 +87,7 @@ export const VAULTS: readonly VaultDefinition[] = [
   {
     slug: "apple-supervault",
     name: "Apple SuperVault",
+    logo: LOGOS.apple,
     chainId: base.id,
     address: "0x301a1CEB684d62833101B373Ab6c395349B24033",
     withdraw: "external",

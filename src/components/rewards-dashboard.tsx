@@ -8,7 +8,7 @@ import { useConnection } from "wagmi";
 import { campaignKey, rewardLabel, STATUS_RANK } from "@/lib/campaigns";
 import { chainName } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
-import { formatInterval, formatToken, formatUsd6, shortHex } from "@/lib/format";
+import { formatInterval, formatToken, formatUsd6, shortHex, sumUsd } from "@/lib/format";
 import { buildRewardGroups, claimableCampaigns, type RewardGroup } from "@/lib/reward-groups";
 import {
   summarizeRewards,
@@ -21,15 +21,7 @@ import { RewardsCredit } from "./apy";
 import { ClaimAllButton, ClaimButton, nextUpdateText } from "./claim-controls";
 import { ClaimHistory } from "./claim-history";
 import { ErrorNote, Skeleton } from "./ui";
-
-function sumUsd(values: readonly (bigint | null | undefined)[]): bigint | null {
-  let total = 0n;
-  for (const value of values) {
-    if (value === null || value === undefined) return null;
-    total += value;
-  }
-  return total;
-}
+import { VaultLogo } from "./vault-logo";
 
 function Amount({ raw, usd, token, tone }: { raw: bigint | null; usd: bigint | null; token: TokenMeta; tone?: "lime" }) {
   if (raw === null) return <span className="num text-dim">—</span>;
@@ -44,7 +36,7 @@ function Amount({ raw, usd, token, tone }: { raw: bigint | null; usd: bigint | n
 }
 
 const ROW_GRID =
-  "grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.3fr)] md:items-start md:gap-4";
+  "grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.3fr)] md:items-start md:gap-4";
 
 function RewardRow({
   group,
@@ -59,25 +51,28 @@ function RewardRow({
 
   return (
     <div className={`${ROW_GRID} border-b border-line px-4 py-4 last:border-b-0`}>
-      <div className="flex min-w-0 flex-col gap-1">
-        {group.vault ? (
-          <Link href={`/vaults/${group.vault.slug}`} className="truncate font-medium hover:text-lime">
-            {group.label}
-          </Link>
-        ) : (
-          <span className="truncate font-medium" title={group.label}>
-            {group.label}
+      <div className="flex min-w-0 items-center gap-3">
+        <VaultLogo logo={group.vault?.logo} />
+        <div className="flex min-w-0 flex-col gap-1">
+          {group.vault ? (
+            <Link href={`/vaults/${group.vault.slug}`} className="truncate font-medium hover:text-lime">
+              {group.label}
+            </Link>
+          ) : (
+            <span className="truncate font-medium" title={group.label}>
+              {group.label}
+            </span>
+          )}
+          <span className="text-[11px] text-dim">
+            {group.status === "pending"
+              ? "Rewards not started"
+              : group.status === "active"
+                ? group.earning
+                  ? "Earning"
+                  : "Not earning yet: deposit to start"
+                : "Rewards ended"}
           </span>
-        )}
-        <span className="text-[11px] text-dim">
-          {group.status === "pending"
-            ? "Rewards not started"
-            : group.status === "active"
-              ? group.earning
-                ? "Earning"
-                : "Not earning yet: deposit to start"
-              : "Rewards ended"}
-        </span>
+        </div>
       </div>
       <Cell label="Earned">
         <Amount raw={group.earned} usd={group.earnedUsd} token={group.token} />

@@ -54,6 +54,16 @@ export function formatCompact(raw: bigint, decimals: number): string {
   return compact.format(Number(formatUnits(raw, decimals)));
 }
 
+/** Adds USD-6 amounts; `null` if any of them is unknown, so a total never silently leaves one out. */
+export function sumUsd(values: readonly (bigint | null | undefined)[]): bigint | null {
+  let total = 0n;
+  for (const value of values) {
+    if (value === null || value === undefined) return null;
+    total += value;
+  }
+  return total;
+}
+
 /** Converts a raw token amount to USD-6 using a USD-6 price for one whole token. */
 export function tokenToUsd6(raw: bigint, decimals: number | null, price6: bigint | null): bigint | null {
   if (price6 === null || decimals === null) return null;

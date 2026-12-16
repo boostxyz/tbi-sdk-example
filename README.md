@@ -8,7 +8,7 @@ What it shows:
 
 - **Vault list** (`/`): each vault with its underlying asset, TVL and APY. The APY is the vault's own (`protocolApyBps`), with the Rabbithole rewards as a separate "+X% rewards" chip (`boostApyBps`; "+up to 10% rewards · rewards start in 44m" before a campaign starts, from its APY cap) and any incentive the vault's own protocol pays as a small line beneath. Nothing is added together. Campaigns are matched to vaults from SDK data, by the campaign's target address and event chain.
 - **Vault page** (`/vaults/[slug]`): TVL, APY with the rewards chip, and the wallet's position; a short rewards callout ("Up to 10% extra APY in BTUSD rewards on this vault until …", what the wallet has earned with a link to claim, fine print for restricted countries, eligibility only when the wallet does not qualify); a Price / APY / TVL chart with 7D / 30D / All ranges; and the protocol's own deposit (approve, then `deposit`).
-- **Rewards** (`/rewards`): total claimable now in USD with a claim-all button, then one row per vault: earned, claimable now, pending with when rewards next update, claimed. Claim history below. Claim buttons simulate on their own once the wallet is on the reward chain and show the amount ("Claim 12.34 BTUSD"), or say why there is nothing to claim. Add `?address=0x…` to view any wallet read-only.
+- **Rewards** (`/rewards`): total claimable now in USD with a claim-all button, then one row per vault: earned, claimable now, pending with when rewards next update, claimed. Claim history below. Claim buttons show the amount claimable now ("Claim 12.34 BTUSD"), or say why there is nothing to claim. A click switches the wallet to the reward chain if needed, dry-runs the claim, then sends it. Add `?address=0x…` to view any wallet read-only.
 
 ## Run it
 
@@ -39,7 +39,7 @@ The defaults point at Rabbithole's **staging** API (`https://api-tbi-staging.boo
 | Deposits | Base (8453) | Real vault shares, real tokenized stocks |
 | Rewards and claims | Base Sepolia (84532) | Test reward token (BTUSD), claimed through the TBI Manager |
 
-The wallet needs Base to deposit and Base Sepolia to claim; the app prompts the network switch for each action. Base Sepolia ETH for claim gas comes from any Base Sepolia faucet.
+The wallet needs Base to deposit and Base Sepolia to claim. Buttons name the action, and clicking one asks the wallet to switch networks first when it is on the other chain (never on page load). Base Sepolia ETH for claim gas comes from any Base Sepolia faucet.
 
 The campaigns (84532:291–294) start on 2026-12-15 at 22:00 UTC. Until then they are `pending`: the chip shows the APY cap and a countdown, deposits are made but not counted, and nothing is claimable.
 
@@ -73,7 +73,7 @@ The SDK is framework-agnostic. The app wraps its calls in TanStack Query hooks a
 | `rewards.forUser(address)` | `useUserRewards`, `summarizeRewards` | `claimableNow`, `accruedPending`, their USD values and `claimability.nextExpectedAt`, rows added up per campaign |
 | `claims.statuses(address, ids)` | `useClaimStatuses` | `alreadyClaimed` per campaign |
 | `claims.history(address, { cursor })` | `useClaimHistory`, [`claim-history.tsx`](src/components/claim-history.tsx) | Past claims, paged by cursor |
-| `claim.simulate`, `claim` | [`claim-controls.tsx`](src/components/claim-controls.tsx) `ClaimButton` | Claim one vault's rewards; the simulation runs automatically and labels the button |
+| `claim.simulate`, `claim` | [`claim-controls.tsx`](src/components/claim-controls.tsx) `ClaimButton` | Claim one vault's rewards; the click dry-runs the claim before sending it, and a claim that would revert stops with its reason |
 | `claimAll.simulate`, `claimAll({ ids })` | `ClaimButton` | The same for a vault with more than one campaign (an ended one and a live one) |
 | `claimAll.simulate`, `claimAll({ chainId })` | `ClaimAllButton` | Claim everything claimable on a reward chain in one Multicall3 transaction |
 | `transactions.status(chainId, hash, { address, campaignId })` | `useTransactionStatus`, [`tx-tracker.tsx`](src/components/tx-tracker.tsx) | Follows claims and deposits: the receipt, then whether the deposit is earning |

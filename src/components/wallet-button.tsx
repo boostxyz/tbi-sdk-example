@@ -10,7 +10,7 @@ import {
   useDisconnect,
   useSwitchChain,
 } from "wagmi";
-import { describeError } from "@/lib/errors";
+import { describeError, isUserRejection } from "@/lib/errors";
 import { shortHex } from "@/lib/format";
 import { Button, cx } from "./ui";
 
@@ -66,7 +66,7 @@ export function WalletButton() {
                 <span className="font-mono text-[11px] text-dim">injected</span>
               </button>
             ))}
-            {connect.error && (
+            {connect.error && !isUserRejection(connect.error) && (
               <p className="px-2 pt-2 pb-1 text-[12px] text-red">
                 {(connect.error as Error) instanceof ProviderNotFoundError
                   ? "No browser wallet found. Install one, then reload."
@@ -107,7 +107,9 @@ export function WalletButton() {
               <span className="num text-[11px] text-dim">{c.id === chainId ? "current" : c.id}</span>
             </button>
           ))}
-          {switchChain.error && <p className="px-2 py-1 text-[12px] text-red">{describeError(switchChain.error)}</p>}
+          {switchChain.error && !isUserRejection(switchChain.error) && (
+            <p className="px-2 py-1 text-[12px] text-red">{describeError(switchChain.error)}</p>
+          )}
           <div className="my-1.5 border-t border-line" />
           <button
             type="button"
