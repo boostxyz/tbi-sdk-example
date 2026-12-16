@@ -7,7 +7,7 @@ The vaults it lists are real ERC-4626 vaults on Base: four Superform SuperVaults
 What it shows:
 
 - **Vault list** (`/`): each vault with its underlying asset, TVL and APY. The APY is the vault's own (`protocolApyBps`), with the Rabbithole rewards as a separate "+X% rewards" chip (`boostApyBps`; "+up to 10% rewards · rewards start in 44m" before a campaign starts, from its APY cap) and any incentive the vault's own protocol pays as a small line beneath. Nothing is added together. Campaigns are matched to vaults from SDK data, by the campaign's target address and event chain. Above the list, a rewards banner sums up the live campaigns ("+10% extra APY on every vault, paid in BTUSD · 196 days left") and, with a wallet connected, a strip shows its deposits in USD, rewards earned and claimable now with a claim-all button. Each row has a 30-day price sparkline from wide screens up, and below the list a live feed shows the latest deposits and withdrawals worth $1 or more.
-- **Vault page** (`/vaults/[slug]`): TVL, APY with the rewards chip, and the wallet's position; a short rewards callout ("Up to 10% extra APY in BTUSD rewards on this vault until …", what the wallet has earned with a link to claim, fine print for restricted countries, eligibility only when the wallet does not qualify); a Price / APY / TVL chart with 7D / 30D / All ranges; and the protocol's own deposit (approve, then `deposit`).
+- **Vault page** (`/vaults/[slug]`): TVL, APY with the rewards chip, and the wallet's position; a short rewards callout ("Up to 10% extra APY in BTUSD rewards on this vault until …", what the wallet has earned with a link to claim, fine print for restricted countries, eligibility only when the wallet does not qualify); a Price / APY / TVL chart with 7D / 30D / All ranges; and the deposit form: pay with the vault's own asset (the protocol's own deposit: approve, then `deposit`) or with USDC or ETH on Base, which the Rabbithole Forwarder swaps into the asset and deposits for the user, priced live as you type.
 - **Rewards** (`/rewards`): total claimable now in USD with a claim-all button, then one row per vault: earned, claimable now, pending with when rewards next update, claimed. Claim history below. Claim buttons show the amount claimable now ("Claim 12.34 BTUSD"), or say why there is nothing to claim. A click switches the wallet to the reward chain if needed, dry-runs the claim, sends it and waits for the receipt; the button then reads "✓ Claimed". Add `?address=0x…` to view any wallet read-only.
 
 ## Run it
@@ -59,7 +59,6 @@ Everything configurable is in [`src/config.ts`](src/config.ts). Each value can b
 The vault list is `VAULTS` in the same file: an address, a display name, a chain and how withdrawals work. Nothing else is hardcoded. The underlying asset and its symbol and decimals, and the share token's symbol and decimals, are read from the chain (`asset()`, `symbol()`, `decimals()`), and each vault's campaign is found in SDK data. To swap in other ERC-4626 vaults, edit that list. `withdraw` is one of:
 
 - `redeem`: standard ERC-4626 `redeem(shares, receiver, owner)`.
-- `redeem-or-queue`: `redeem` pays at once while the vault holds enough idle assets, else escrows the shares and the vault operator pays later (YO USD on Base works this way; its `withdraw` always reverts). The withdraw form simulates `redeem` first and warns when the result is 0, which means the request will be queued.
 - `external`: deposit-only in this app, for vaults that redeem asynchronously (ERC-7540 `requestRedeem`). The withdraw tab sends users to `withdrawUrl`.
 
 ## How the app uses the SDK
@@ -77,11 +76,13 @@ The SDK is framework-agnostic. The app wraps its calls in TanStack Query hooks a
 | `claim.simulate`, `claim` | [`claim-controls.tsx`](src/components/claim-controls.tsx) `ClaimButton` | Claim one vault's rewards; the click dry-runs the claim before sending it, and a claim that would revert stops with its reason |
 | `claimAll.simulate`, `claimAll({ ids })` | `ClaimButton` | The same for a vault with more than one campaign (an ended one and a live one) |
 | `claimAll.simulate`, `claimAll({ chainId })` | `ClaimAllButton` | Claim everything claimable on a reward chain in one Multicall3 transaction |
+| `forwarder.quoteDeposit` | [`routed-deposit.tsx`](src/components/routed-deposit.tsx) | Prices a deposit paid with another token as the user types: what it deposits, price impact, route fee, time |
+| `forwarder.buildRoutedDeposit` | `RoutedDeposit` | Builds that deposit fresh on click: an approval when needed, then one transaction that swaps and deposits for the user |
 | `transactions.status(chainId, hash, { address, campaignId })` | `useTransactionStatus`, [`tx-tracker.tsx`](src/components/tx-tracker.tsx) | Follows deposits: the receipt, then whether the deposit is earning |
 
 Matching campaigns to vaults is in [`src/lib/campaigns.ts`](src/lib/campaigns.ts): a campaign rewards a vault when `campaign.target.chainId` (the event chain, Base) and `campaign.target.address` equal the vault's. `campaign.id.chainId` is the reward chain (Base Sepolia), where claims go. The rewards page groups campaigns by vault in [`src/lib/reward-groups.ts`](src/lib/reward-groups.ts).
 
-Deposits are the protocol's own transactions and do not go through the SDK; they are plain wagmi calls in [`position-panel.tsx`](src/components/position-panel.tsx), with on-chain reads in [`src/lib/vault-reads.ts`](src/lib/vault-reads.ts). The SDK also offers `campaigns.buildWithdraw` and Forwarder deposits for integrations that want the API to build those transactions.
+A deposit in the vault's own asset is the protocol's own transaction and does not go through the SDK; it is plain wagmi calls in [`position-panel.tsx`](src/components/position-panel.tsx), with on-chain reads in [`src/lib/vault-reads.ts`](src/lib/vault-reads.ts). A deposit paid with another token (`PAY_WITH` in [`src/config.ts`](src/config.ts): USDC and ETH on Base) goes through `tbi.forwarder`, which needs the vault registered as a Forwarder target (`tbi.forwarder.targets()`; these four are). The shares are minted to the user either way, so both earn rewards. The SDK can also bridge in from other chains (`buildRoutedDeposit` with another `fromChainId`) and build withdrawals (`campaigns.buildWithdraw`); this app does neither.
 
 A few things worth copying:
 

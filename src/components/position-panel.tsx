@@ -11,7 +11,7 @@ import {
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
-import type { VaultDefinition } from "@/config";
+import { PAY_WITH, type PayToken, type VaultDefinition } from "@/config";
 import { erc20Abi, erc4626Abi } from "@/lib/abi";
 import { chainName } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
@@ -21,6 +21,7 @@ import { useOnChain } from "@/lib/use-on-chain";
 import type { useVaultPosition, VaultMeta } from "@/lib/vault-reads";
 import { ActionError } from "./action-error";
 import { AmountInput, parseAmount } from "./amount-input";
+import { RoutedDeposit } from "./routed-deposit";
 import { TxTracker } from "./tx-tracker";
 import { Button, cx, ErrorNote, ExternalLink, Note, Skeleton } from "./ui";
 import { WalletGate } from "./wallet-gate";
@@ -69,30 +70,6 @@ export function PositionPanel({
           <WithdrawForm vault={vault} meta={meta} position={position} campaign={campaign} />
         )}
       </div>
-
-      {vault.withdraw === "redeem-or-queue" && (
-        <div className="border-t border-line px-4 py-3 text-[12px] text-muted">
-          <p>
-            Withdrawals from this vault pay out instantly up to the {meta.asset.symbol} it holds
-            {position.instantLiquidity !== undefined && (
-              <span className="num text-fg">
-                {" "}
-                ({formatToken(position.instantLiquidity, meta.asset.decimals, 0)} {meta.asset.symbol} now)
-              </span>
-            )}
-            . Larger withdrawals are queued and paid later by the vault operator.
-          </p>
-          {position.queuedRedeem && position.queuedRedeem.shares > 0n && (
-            <p className="mt-1.5 text-amber">
-              You have{" "}
-              <span className="num">
-                {formatToken(position.queuedRedeem.assets, meta.asset.decimals)} {meta.asset.symbol}
-              </span>{" "}
-              queued for withdrawal.
-            </p>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -146,11 +123,20 @@ function ExternalWithdraw({ vault }: { vault: VaultDefinition }) {
  * `deposit(assets, receiver)`. Rabbithole is not involved; the campaign
  * picks up the share balance from chain events.
  */
-function DepositForm({ vault, meta, position, campaign }: FormProps) {
+function DirectDeposit({
+  vault,
+  meta,
+  position,
+  onSent,
+}: {
+  vault: VaultDefinition;
+  meta: VaultMeta;
+  position: Position;
+  onSent: (hash: Hex) => void;
+}) {
   const { address } = useConnection();
   const [input, setInput] = useState("");
   const amount = parseAmount(input, meta.asset.decimals);
-  const { tx, track, onSettled } = useTrackedVaultTx(vault, campaign, position);
 
   const { isSwitching, switchError, switchThen } = useOnChain(vault.chainId);
   const approve = useWriteContract();
@@ -251,7 +237,7 @@ function DepositForm({ vault, meta, position, campaign }: FormProps) {
                   },
                   {
                     onSuccess: (hash) => {
-                      track(hash);
+                      onSent(hash);
                       setInput("");
                       approve.reset();
                     },
@@ -269,6 +255,66 @@ function DepositForm({ vault, meta, position, campaign }: FormProps) {
       <ActionError error={approve.error} />
       {approval.data?.status === "reverted" && <ErrorNote>The approval reverted.</ErrorNote>}
       <ActionError error={deposit.error} />
+    </div>
+  );
+}
+
+/** The vault's own asset, or one of `PAY_WITH` to be swapped into it. `null` is the vault's asset. */
+function PayWithPicker({
+  assetSymbol,
+  value,
+  onChange,
+}: {
+  assetSymbol: string;
+  value: PayToken | null;
+  onChange: (token: PayToken | null) => void;
+}) {
+  const options = [{ label: assetSymbol, token: null }, ...PAY_WITH.map((token) => ({ label: token.symbol, token }))];
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="label">Pay with</span>
+      <div role="radiogroup" aria-label="Pay with" className="flex border border-line">
+        {options.map(({ label, token }) => {
+          const selected = (token?.address ?? null) === (value?.address ?? null);
+          return (
+            <button
+              key={label}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => onChange(token)}
+              className={cx(
+                "num h-7 px-2.5 text-[12px] transition-colors not-first:border-l not-first:border-line",
+                selected ? "bg-raised text-fg" : "text-muted hover:text-fg",
+              )}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The deposit tab: pay with the vault's own asset (the protocol's own
+ * deposit, `DirectDeposit`) or with another token on the vault's chain,
+ * swapped in by the Rabbithole Forwarder (`RoutedDeposit`). Either way the
+ * deposit is tracked the same way below.
+ */
+function DepositForm({ vault, meta, position, campaign }: FormProps) {
+  const [payWith, setPayWith] = useState<PayToken | null>(null);
+  const { tx, track, onSettled } = useTrackedVaultTx(vault, campaign, position);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <PayWithPicker assetSymbol={meta.asset.symbol} value={payWith} onChange={setPayWith} />
+      {payWith ? (
+        <RoutedDeposit key={payWith.address} vault={vault} meta={meta} token={payWith} onSent={track} />
+      ) : (
+        <DirectDeposit vault={vault} meta={meta} position={position} onSent={track} />
+      )}
       {tx && (
         <TxTracker
           key={tx.hash}
@@ -297,10 +343,8 @@ function DepositForm({ vault, meta, position, campaign }: FormProps) {
 }
 
 /**
- * The protocol's own withdraw: `redeem(shares, receiver, owner)`, which every
- * `redeem` and `redeem-or-queue` vault accepts (YO rejects `withdraw`
- * outright). The simulated return value is the amount paid out, and a
- * `redeem-or-queue` vault returns 0 when it queues the request instead.
+ * The protocol's own withdraw for a `redeem` vault: `redeem(shares,
+ * receiver, owner)`, simulated first so the form shows what it pays out.
  */
 function WithdrawForm({ vault, meta, position, campaign }: FormProps) {
   const { address } = useConnection();
@@ -336,7 +380,6 @@ function WithdrawForm({ vault, meta, position, campaign }: FormProps) {
   });
 
   const assetsOut = simulation.data?.result;
-  const queued = vault.withdraw === "redeem-or-queue" && assetsOut === 0n;
 
   return (
     <div className="flex flex-col gap-3">
@@ -369,33 +412,15 @@ function WithdrawForm({ vault, meta, position, campaign }: FormProps) {
             {simulation.isFetching ? (
               <Skeleton className="h-4 w-16" />
             ) : assetsOut !== undefined ? (
-              queued ? (
-                <span className="text-amber">queued</span>
-              ) : (
-                `${formatToken(assetsOut, meta.asset.decimals)} ${meta.asset.symbol}`
-              )
+              `${formatToken(assetsOut, meta.asset.decimals)} ${meta.asset.symbol}`
             ) : (
               DASH
             )}
           </span>
         </div>
-        {vault.withdraw === "redeem-or-queue" && position.instantLiquidity !== undefined && (
-          <div className="flex items-baseline justify-between">
-            <span className="text-muted">Instant liquidity in vault</span>
-            <span className="num">
-              {formatToken(position.instantLiquidity, meta.asset.decimals, 0)} {meta.asset.symbol}
-            </span>
-          </div>
-        )}
       </div>
 
       {exceeds && <ErrorNote>Amount is more than your deposit.</ErrorNote>}
-      {queued && (
-        <Note tone="amber">
-          This is more than the vault can pay out right now. Your shares move into a queue and the vault operator
-          pays the {meta.asset.symbol} later; the request cannot be cancelled from here.
-        </Note>
-      )}
       {campaign?.modes.cliff && (
         <Note tone="amber">Rewards on this vault require a minimum holding period. Withdrawing early forfeits the rewards earned so far.</Note>
       )}
@@ -419,13 +444,7 @@ function WithdrawForm({ vault, meta, position, campaign }: FormProps) {
             );
           }}
         >
-          {isSwitching
-            ? "Switching network…"
-            : redeem.isPending
-              ? "Confirm in wallet…"
-              : queued
-                ? "Queue withdrawal"
-                : "Withdraw"}
+          {isSwitching ? "Switching network…" : redeem.isPending ? "Confirm in wallet…" : "Withdraw"}
         </Button>
       </WalletGate>
       <ActionError error={switchError} />

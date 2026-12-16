@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { type Address, isAddress } from "viem";
 import { useReadContracts } from "wagmi";
 import { VAULTS, type VaultDefinition } from "@/config";
-import { erc20Abi, erc4626Abi, yoVaultAbi } from "./abi";
+import { erc20Abi, erc4626Abi } from "./abi";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
 
@@ -129,7 +129,6 @@ export function useVaultsOverview(user: Address | undefined) {
 export function useVaultPosition(vault: VaultDefinition, meta: VaultMeta | undefined, user: Address | undefined) {
   const owner = user ?? ZERO;
   const assetAddress = meta?.asset.address ?? ZERO;
-  const queues = vault.withdraw === "redeem-or-queue";
 
   const core = useReadContracts({
     contracts: [
@@ -143,23 +142,8 @@ export function useVaultPosition(vault: VaultDefinition, meta: VaultMeta | undef
         functionName: "allowance",
         args: [owner, vault.address],
       },
-      { chainId: vault.chainId, address: assetAddress, abi: erc20Abi, functionName: "balanceOf", args: [vault.address] },
     ],
     query: { enabled: !!meta, refetchInterval: 20_000 },
-  });
-
-  const queue = useReadContracts({
-    contracts: [
-      { chainId: vault.chainId, address: vault.address, abi: yoVaultAbi, functionName: "totalPendingAssets" },
-      {
-        chainId: vault.chainId,
-        address: vault.address,
-        abi: yoVaultAbi,
-        functionName: "pendingRedeemRequest",
-        args: [owner],
-      },
-    ],
-    query: { enabled: queues, refetchInterval: 20_000 },
   });
 
   const shares = user ? core.data?.[1]?.result : undefined;
@@ -178,16 +162,11 @@ export function useVaultPosition(vault: VaultDefinition, meta: VaultMeta | undef
   });
 
   const { refetch: refetchCore } = core;
-  const { refetch: refetchQueue } = queue;
   const { refetch: refetchConverted } = converted;
   const refetch = useCallback(async () => {
-    await Promise.all([refetchCore(), refetchQueue()]);
+    await refetchCore();
     await refetchConverted();
-  }, [refetchCore, refetchQueue, refetchConverted]);
-
-  const idleAssets = core.data?.[4]?.result;
-  const pendingTotal = queue.data?.[0]?.result;
-  const pendingRequest = user ? queue.data?.[1]?.result : undefined;
+  }, [refetchCore, refetchConverted]);
 
   return {
     totalAssets: core.data?.[0]?.result,
@@ -195,10 +174,6 @@ export function useVaultPosition(vault: VaultDefinition, meta: VaultMeta | undef
     sharesInAssets: user ? converted.data?.[0]?.result : undefined,
     walletAssets: user ? core.data?.[2]?.result : undefined,
     allowance: user ? core.data?.[3]?.result : undefined,
-    /** For `redeem-or-queue` vaults: idle assets not reserved for queued requests, i.e. what pays out at once. */
-    instantLiquidity:
-      queues && idleAssets !== undefined && pendingTotal !== undefined ? idleAssets - pendingTotal : undefined,
-    queuedRedeem: pendingRequest ? { assets: pendingRequest[0], shares: pendingRequest[1] } : undefined,
     isLoading: core.isLoading,
     error: core.error,
     refetch,

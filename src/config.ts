@@ -1,4 +1,4 @@
-import { type Address, getAddress } from "viem";
+import { type Address, getAddress, zeroAddress } from "viem";
 import { base, baseSepolia } from "viem/chains";
 import { LOGOS, type LogoMark } from "@/lib/logos";
 
@@ -36,16 +36,32 @@ export const appConfig = {
   baseLogsRpc: process.env.BASE_LOGS_RPC_URL || "https://base-rpc.publicnode.com",
 } as const;
 
+/** A token users can pay with on Base: swapped into a vault's asset by the Rabbithole Forwarder. */
+export interface PayToken {
+  symbol: string;
+  /** The zero address for the native token. */
+  address: Address;
+  decimals: number;
+}
+
+/**
+ * What the deposit form offers besides each vault's own asset. A deposit in
+ * one of these goes through `tbi.forwarder`: it is swapped into the vault's
+ * asset and deposited for the user in one transaction (plus an approval for
+ * an ERC-20). Any token with a route works; these two are the common ones.
+ */
+export const PAY_WITH: readonly PayToken[] = [
+  { symbol: "USDC", address: getAddress("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), decimals: 6 },
+  { symbol: "ETH", address: zeroAddress, decimals: 18 },
+];
+
 /**
  * How a vault's shares come back out:
  * - `redeem`: plain ERC-4626 `redeem(shares, receiver, owner)`, paid in the same transaction.
- * - `redeem-or-queue`: `redeem` pays at once while the vault holds enough idle
- *   assets, otherwise escrows the shares and the vault operator pays later
- *   (YO). `withdraw` reverts on these vaults.
  * - `external`: the vault redeems asynchronously (ERC-7540 `requestRedeem`)
  *   and this app is deposit-only; users withdraw on the vault's own app.
  */
-export type WithdrawMode = "redeem" | "redeem-or-queue" | "external";
+export type WithdrawMode = "redeem" | "external";
 
 /**
  * A vault the protocol offers. Only identity lives here: the underlying asset,
