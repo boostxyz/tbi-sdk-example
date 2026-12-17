@@ -9,6 +9,7 @@ import { chainName } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
 import { DASH, formatCompact, formatToken, formatUsd6 } from "@/lib/format";
 import { useCampaigns, useVaultHistories } from "@/lib/queries";
+import { restrictsVisitor, useVisitorCountry } from "@/lib/region";
 import { type TokenInfo, useVaultsMeta, useVaultsOverview } from "@/lib/vault-reads";
 import { ActivityFeed } from "./activity-feed";
 import { RewardsCredit, VaultApy } from "./apy";
@@ -61,6 +62,7 @@ function Cell({ label, className, children }: { label: string; className?: strin
 export function VaultList() {
   const { address } = useConnection();
   const campaigns = useCampaigns(address);
+  const country = useVisitorCountry();
   const { overview } = useVaultsOverview(address);
   const { meta } = useVaultsMeta();
   const prices = useVaultHistories(VAULTS.map((vault) => vault.slug));
@@ -71,6 +73,9 @@ export function VaultList() {
     onchain: overview.get(vault.slug),
     info: meta.get(vault.slug),
   }));
+  // Every vault's rewards are kept from this visitor's country (or there are none): leave out the copy that promises them.
+  const noRewardsOffered =
+    campaigns.data !== undefined && rows.every((row) => !row.campaign || restrictsVisitor(row.campaign, country));
   const tvls = rows.map((row) => row.campaign?.protocolTvl ?? null);
   const totalTvl =
     campaigns.data && tvls.every((tvl) => tvl !== null) ? tvls.reduce<bigint>((a, b) => a + (b ?? 0n), 0n) : null;
@@ -81,7 +86,9 @@ export function VaultList() {
         <div className="flex flex-col gap-2">
           <h1 className="font-display text-[28px] leading-none font-bold tracking-[-0.03em]">Vaults</h1>
           <p className="max-w-[560px] text-muted">
-            Deposit, earn the vault&apos;s yield, and collect extra rewards on top while you hold.
+            {noRewardsOffered
+              ? "Deposit and earn the vault's yield."
+              : "Deposit, earn the vault's yield, and collect extra rewards on top while you hold."}
           </p>
         </div>
         <div className="flex flex-col items-start gap-1 sm:items-end">
@@ -165,12 +172,14 @@ export function VaultList() {
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-[640px] text-[12px] text-dim">
-          APY is the vault&apos;s own yield. Rewards are paid on top in a separate token and are not included in it.
-        </p>
-        <RewardsCredit />
-      </div>
+      {!noRewardsOffered && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-[640px] text-[12px] text-dim">
+            APY is the vault&apos;s own yield. Rewards are paid on top in a separate token and are not included in it.
+          </p>
+          <RewardsCredit />
+        </div>
+      )}
 
       <div className="mt-6">
         <ActivityFeed />

@@ -11,10 +11,12 @@ import { asAppChainId } from "@/lib/chains";
 import { type ClaimLine, claimMutationKey, refreshRewards, type SentClaim } from "@/lib/claims";
 import { formatToken, unixToDate } from "@/lib/format";
 import type { CampaignRewardSummary } from "@/lib/queries";
+import { useRegionRestricted } from "@/lib/region";
 import type { RewardGroup } from "@/lib/reward-groups";
 import { tbi } from "@/lib/tbi";
 import { useOnChain } from "@/lib/use-on-chain";
 import { ActionError } from "./action-error";
+import { RegionLockedButton } from "./region-locked";
 import { Button } from "./ui";
 
 const timeOfDay = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -169,6 +171,8 @@ function claimAllPreview(
  * the click runs {@link useClaimFlow}. A single campaign goes through
  * `tbi.claim.simulate` / `tbi.claim`; a vault with several (an ended one and
  * a live one) goes through `tbi.claimAll.simulate` / `tbi.claimAll({ ids })`.
+ * Greyed out, with the reason on hover, for a visitor from a country one of
+ * the vault's campaigns restricts.
  */
 export function ClaimButton({
   group,
@@ -183,10 +187,12 @@ export function ClaimButton({
 }) {
   const { address } = useConnection();
   const flow = useClaimFlow(group.rewardChainId);
+  const restricted = useRegionRestricted(...group.campaigns);
   const ids = claimable.map((c) => c.id);
   const single = ids.length === 1 ? ids[0] : undefined;
 
   if (readOnly || !address) return null;
+  if (restricted) return <RegionLockedButton size="sm" label="Not available in your region" className="w-full" />;
   if (group.claimableNow === null) return <Reason>Claim unavailable right now</Reason>;
   if (ids.length === 0 && !flow.busy) {
     if (flow.claimed) return <Claimed claim={flow.claimed} />;
@@ -232,6 +238,8 @@ export function ClaimButton({
  * `tbi.claimAll.simulate` / `tbi.claimAll({ chainId })`, which find the
  * claimable campaigns within the client's scope themselves. Renders nothing
  * when there is nothing to claim: its callers already say when there will be.
+ * Greyed out, with the reason on hover, when a campaign it would claim
+ * restricts the visitor's country.
  */
 export function ClaimAllButton({
   rewardChainId,
@@ -251,9 +259,11 @@ export function ClaimAllButton({
     .filter((c) => c.id.chainId === rewardChainId)
     .map((c) => ({ campaign: c, amount: summaries.get(campaignKey(c.id))?.claimableNow ?? 0n }))
     .filter(({ amount }) => amount > 0n);
+  const restricted = useRegionRestricted(...claimable.map(({ campaign }) => campaign));
 
   if (readOnly || !address) return null;
   if (claimable.length === 0 && !flow.busy) return flow.claimed ? <Claimed claim={flow.claimed} /> : null;
+  if (restricted) return <RegionLockedButton label="Claims not available in your region" className="w-full" />;
 
   const tokens = new Set(claimable.map(({ campaign }) => campaign.rewardToken.address.toLowerCase()));
   const token = claimable[0]?.campaign.rewardToken;

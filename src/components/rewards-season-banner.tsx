@@ -5,6 +5,7 @@ import { useConnection } from "wagmi";
 import { VAULTS } from "@/config";
 import { formatBpsShort, formatRelative } from "@/lib/format";
 import { useCampaigns } from "@/lib/queries";
+import { restrictsVisitor, useVisitorCountry } from "@/lib/region";
 import { rewardsSeason } from "@/lib/rewards-season";
 import { useNow } from "@/lib/use-now";
 
@@ -19,13 +20,24 @@ function timeLeft(end: Date, now: number): string {
 /**
  * The rewards running across the vaults, as the protocol would announce them:
  * the extra APY, which vaults, until when, and a bar for how much of the
- * period has gone. Hidden when no vault has live or upcoming rewards.
+ * period has gone. Hidden when no vault has live or upcoming rewards the
+ * visitor's country may take part in.
  */
 export function RewardsSeasonBanner() {
   const { address } = useConnection();
   const campaigns = useCampaigns(address);
   const now = useNow(60_000);
-  const season = useMemo(() => (campaigns.data ? rewardsSeason(campaigns.data.data, VAULTS) : null), [campaigns.data]);
+  const country = useVisitorCountry();
+  const season = useMemo(
+    () =>
+      campaigns.data
+        ? rewardsSeason(
+            campaigns.data.data.filter((campaign) => !restrictsVisitor(campaign, country)),
+            VAULTS,
+          )
+        : null,
+    [campaigns.data, country],
+  );
   if (!season) return null;
 
   const started = season.status === "active";

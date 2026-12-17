@@ -3,6 +3,9 @@ import { BaseError, UserRejectedRequestError } from "viem";
 
 /** One line for the UI from SDK, viem/wagmi or plain errors. */
 export function describeError(error: unknown): string {
+  if (error instanceof TbiError && error.code === "COUNTRY_RESTRICTED") {
+    return "Not available in your region.";
+  }
   if (error instanceof TbiError) {
     return error.status ? `${error.message} (${error.code}, HTTP ${error.status})` : `${error.message} (${error.code})`;
   }

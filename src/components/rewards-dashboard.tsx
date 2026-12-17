@@ -12,6 +12,7 @@ import { formatInterval, formatToken, formatUsd6, shortHex, sumUsd } from "@/lib
 import { buildRewardGroups, claimableCampaigns, type RewardGroup } from "@/lib/reward-groups";
 import { applyPendingToStatuses, useRewardSummaries } from "@/lib/claims";
 import { type CampaignRewardSummary, useCampaigns, useCampaignsById, useClaimStatuses } from "@/lib/queries";
+import { useRegionRestricted } from "@/lib/region";
 import { RewardsCredit } from "./apy";
 import { ClaimAllButton, ClaimButton, nextUpdateText } from "./claim-controls";
 import { ClaimHistory } from "./claim-history";
@@ -45,6 +46,7 @@ function RewardRow({
   readOnly: boolean;
 }) {
   const next = nextUpdateText(group.claimability);
+  const restricted = useRegionRestricted(...group.campaigns);
 
   return (
     <div className={`${ROW_GRID} border-b border-line px-4 py-4 last:border-b-0`}>
@@ -66,7 +68,9 @@ function RewardRow({
               : group.status === "active"
                 ? group.earning
                   ? "Earning"
-                  : "Not earning yet: deposit to start"
+                  : restricted
+                    ? "Not earning"
+                    : "Not earning yet: deposit to start"
                 : "Rewards ended"}
           </span>
         </div>

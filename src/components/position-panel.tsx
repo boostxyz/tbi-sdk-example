@@ -17,6 +17,7 @@ import { chainName } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
 import { DASH, formatToken } from "@/lib/format";
 import type { TrackedTx } from "@/lib/queries";
+import { countryName, useRegionRestricted, useVisitorCountry } from "@/lib/region";
 import { useOnChain } from "@/lib/use-on-chain";
 import type { useVaultPosition, VaultMeta } from "@/lib/vault-reads";
 import { ActionError } from "./action-error";
@@ -301,11 +302,24 @@ function PayWithPicker({
  * The deposit tab: pay with the vault's own asset (the protocol's own
  * deposit, `DirectDeposit`) or with another token on the vault's chain,
  * swapped in by the Rabbithole Forwarder (`RoutedDeposit`). Either way the
- * deposit is tracked the same way below.
+ * deposit is tracked the same way below. A visitor from a country the
+ * vault's campaign restricts gets a notice instead: this app turns deposits
+ * off for them, and the Forwarder would refuse them anyway
+ * (`COUNTRY_RESTRICTED`).
  */
 function DepositForm({ vault, meta, position, campaign }: FormProps) {
   const [payWith, setPayWith] = useState<PayToken | null>(null);
   const { tx, track, onSettled } = useTrackedVaultTx(vault, campaign, position);
+  const restricted = useRegionRestricted(campaign);
+  const country = useVisitorCountry();
+
+  if (restricted) {
+    return (
+      <Note>
+        Deposits into this vault aren&apos;t available in your region{country ? ` (${countryName(country)})` : ""}.
+      </Note>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">

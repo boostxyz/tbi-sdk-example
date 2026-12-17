@@ -144,7 +144,7 @@ packages:
     engines: {node: '>=6.9.0'}
 
   '@boostxyz/tbi-sdk@file:vendor/boostxyz-tbi-sdk-0.4.1.tgz':
-    resolution: {integrity: sha512-ODGDN+LN5gz80HvqLtdQWHG0kW/Xba5YSeG8WJmj4bFiF9T5yZIVEFn1wDUtv+0wmsTpX2QMh5Fz1qD5NOvzkw==, tarball: file:vendor/boostxyz-tbi-sdk-0.4.1.tgz}
+    resolution: {integrity: sha512-1BA6npF0RQD1W2df+v5NKFeisih1nIdi/ILQTrjuoL7dZULbZsQqLSXRaIyMuN7hQIETxH57zsbcF0UBAeU15w==, tarball: file:vendor/boostxyz-tbi-sdk-0.4.1.tgz}
     version: 0.4.1
     peerDependencies:
       viem: '>=2.21.3 <3'

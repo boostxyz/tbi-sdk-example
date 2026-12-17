@@ -3,7 +3,9 @@ import { IBM_Plex_Sans, JetBrains_Mono, Unbounded } from "next/font/google";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { cookieToInitialState } from "wagmi";
+import { RegionNotice } from "@/components/region-notice";
 import { SiteHeader } from "@/components/site-header";
+import { visitorCountry } from "@/lib/visitor-country";
 import { getWagmiConfig } from "@/lib/wagmi";
 import { Providers } from "./providers";
 import "./globals.css";
@@ -18,13 +20,15 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const initialState = cookieToInitialState(getWagmiConfig(), (await headers()).get("cookie"));
+  const requestHeaders = await headers();
+  const initialState = cookieToInitialState(getWagmiConfig(), requestHeaders.get("cookie"));
 
   return (
     <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`}>
       <body className="min-h-dvh">
-        <Providers initialState={initialState}>
+        <Providers initialState={initialState} country={visitorCountry(requestHeaders)}>
           <SiteHeader />
+          <RegionNotice />
           <main className="mx-auto w-full max-w-[1180px] px-4 pt-8 pb-24 sm:px-6">{children}</main>
         </Providers>
       </body>

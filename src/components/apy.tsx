@@ -2,6 +2,7 @@
 
 import type { Campaign } from "@boostxyz/tbi-sdk";
 import { formatBps, formatBpsShort, formatRelative, unixToDate } from "@/lib/format";
+import { useRegionRestricted } from "@/lib/region";
 import { useNow } from "@/lib/use-now";
 import { cx } from "./ui";
 
@@ -10,10 +11,12 @@ import { cx } from "./ui";
  * as a chip shown next to, never added to, the vault's own APY. Before the
  * campaign starts `boostApyBps` is null, so the chip shows the campaign's
  * cap (`modes.apyCap`) or fixed rate (`modes.fixedApy`) and when it starts.
+ * Not shown to visitors from a country the campaign restricts.
  */
 function RewardsChip({ campaign, size = "sm" }: { campaign: Campaign | undefined; size?: "sm" | "md" }) {
   const now = useNow(30_000);
-  if (!campaign) return null;
+  const restricted = useRegionRestricted(campaign);
+  if (!campaign || restricted) return null;
   const cap = campaign.modes.fixedApy?.rateBps ?? campaign.modes.apyCap?.capRateBps ?? null;
   const upTo = campaign.modes.fixedApy ? "" : "up to ";
   const chip = cx(

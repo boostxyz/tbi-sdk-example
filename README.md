@@ -7,7 +7,7 @@ The vaults it lists are real ERC-4626 vaults on Base: four Superform SuperVaults
 What it shows:
 
 - **Vault list** (`/`): each vault with its underlying asset, TVL and APY. The APY is the vault's own (`protocolApyBps`), with the Rabbithole rewards as a separate "+X% rewards" chip (`boostApyBps`; "+up to 10% rewards · rewards start in 44m" before a campaign starts, from its APY cap) and any incentive the vault's own protocol pays as a small line beneath. Nothing is added together. Campaigns are matched to vaults from SDK data, by the campaign's target address and event chain. Above the list, a rewards banner sums up the live campaigns ("+10% extra APY on every vault, paid in BTUSD · 196 days left") and, with a wallet connected, a strip shows its deposits in USD, rewards earned and claimable now with a claim-all button. Each row has a 30-day price sparkline from wide screens up, and below the list a live feed shows the latest deposits and withdrawals worth $1 or more.
-- **Vault page** (`/vaults/[slug]`): TVL, APY with the rewards chip, and the wallet's position; a short rewards callout ("Up to 10% extra APY in BTUSD rewards on this vault until …", what the wallet has earned with a link to claim, fine print for restricted countries, eligibility only when the wallet does not qualify); a Price / APY / TVL chart with 7D / 30D / All ranges; and the deposit form: pay with the vault's own asset (the protocol's own deposit: approve, then `deposit`) or with USDC or ETH on Base, which the Rabbithole Forwarder swaps into the asset and deposits for the user, priced live as you type.
+- **Vault page** (`/vaults/[slug]`): TVL, APY with the rewards chip, and the wallet's position; a short rewards callout ("Up to 10% extra APY in BTUSD rewards on this vault until …", what the wallet has earned with a link to claim, fine print for restricted countries, eligibility only when the wallet does not qualify; a visitor from a restricted country sees a notice instead, see [Restricted countries](#restricted-countries)); a Price / APY / TVL chart with 7D / 30D / All ranges; and the deposit form: pay with the vault's own asset (the protocol's own deposit: approve, then `deposit`) or with USDC or ETH on Base, which the Rabbithole Forwarder swaps into the asset and deposits for the user, priced live as you type.
 - **Rewards** (`/rewards`): total claimable now in USD with a claim-all button, then one row per vault: earned, claimable now, pending with when rewards next update, claimed. Claim history below. Claim buttons show the amount claimable now ("Claim 12.34 BTUSD"), or say why there is nothing to claim. A click switches the wallet to the reward chain if needed, dry-runs the claim, sends it and waits for the receipt; the button then reads "✓ Claimed". Add `?address=0x…` to view any wallet read-only.
 
 ## Run it
@@ -55,6 +55,7 @@ Everything configurable is in [`src/config.ts`](src/config.ts). Each value can b
 | `NEXT_PUBLIC_BASE_RPC_URL` | unset | Fallback Base RPC. Base's public RPC is used first for vault reads, deposits and the chart history; requests it rate-limits or fails go here, so a paid RPC only carries the overflow. It must serve state at old blocks (archive) for the charts |
 | `NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL` | unset | Fallback Base Sepolia RPC, used the same way, for waiting on claim receipts |
 | `BASE_LOGS_RPC_URL` | `https://base-rpc.publicnode.com` | Server-only. Base RPC for the activity feed's `eth_getLogs` (Base's public RPC refuses log queries). It must serve 50,000-block ranges |
+| `DEV_VISITOR_COUNTRY` | unset | `pnpm dev` only: the visitor's country (e.g. `US`), standing in for the host's geolocation header, which a local server doesn't get. Ignored in production builds |
 
 The vault list is `VAULTS` in the same file: an address, a display name, a chain and how withdrawals work. Nothing else is hardcoded. The underlying asset and its symbol and decimals, and the share token's symbol and decimals, are read from the chain (`asset()`, `symbol()`, `decimals()`), and each vault's campaign is found in SDK data. To swap in other ERC-4626 vaults, edit that list. `withdraw` is one of:
 
@@ -92,6 +93,19 @@ A few things worth copying:
 - The API learns of a claim a minute or so after it lands, and until then still reports it as claimable. Every claim button runs as a TanStack Query mutation under one key ([`src/lib/claims.ts`](src/lib/claims.ts)), so the rewards page, the portfolio strip and the vault page read the confirmed claims with `useMutationState`, take them off what is claimable, and list them in the history as indexing until `claims.history` returns them; then the rewards data is refetched.
 - The SDK returns `bigint` amounts and `Date`s. They live in TanStack Query's in-memory cache only; nothing is persisted, so no bigint serializer is needed.
 
+## Restricted countries
+
+A campaign's `metadata.restrictedCountries` lists the countries Rabbithole doesn't let visitors deposit from (the staging campaigns list `US`). It goes by where the visitor is, not their nationality. This demo turns deposits and claims off for those visitors:
+
+- The root layout reads the visitor's country from the host's geolocation header ([`src/lib/visitor-country.ts`](src/lib/visitor-country.ts): Vercel's `x-vercel-ip-country`, Cloudflare's `cf-ipcountry`) and hands it to client components through a context ([`src/lib/region.tsx`](src/lib/region.tsx)).
+- A campaign restricts the visitor only when their country is known and in its list. An unknown country (no header, Cloudflare's `XX`, Tor) is served, as the API serves it.
+- On a restricted visitor's first visit, a modal says deposits and rewards aren't available in their location; it closes only through "I understand", remembered per browser and country in `localStorage` ([`region-notice.tsx`](src/components/region-notice.tsx)).
+- For a restricted visitor the "+X% rewards" chip, the rewards banner and the copy promising rewards are gone. The vault page's deposit tab says deposits aren't available in their region, and its rewards callout says the same of the rewards. Rewards the wallet already earned stay visible, but every claim button (the rewards page, the portfolio strip, the vault page) is greyed out, with the reason on hover ([`region-locked.tsx`](src/components/region-locked.tsx)). Withdrawals still link to Superform.
+- These are this app's choices. The API only refuses what it builds for a restricted country, Forwarder deposits; it still serves claims, and a deposit straight into the vault never reaches it.
+- The API enforces the same list on Forwarder deposits: `forwarder.quoteDeposit` and `buildRoutedDeposit` throw a `TbiApiError` with code `COUNTRY_RESTRICTED` (HTTP 451) for a restricted country, read from the IP address of the browser making the call. The app shows it as "Not available in your region." ([`src/lib/errors.ts`](src/lib/errors.ts)).
+
+A local `pnpm dev` gets no geolocation header, so every visitor is served. To see the restricted view, start it with `DEV_VISITOR_COUNTRY=US pnpm dev`. The API still judges Forwarder quotes by your real location.
+
 ## Vault charts
 
 The vault page chart comes from this app's own route handler, [`src/app/api/vaults/[slug]/history/route.ts`](src/app/api/vaults/[slug]/history/route.ts), backed by [`src/lib/vault-history.ts`](src/lib/vault-history.ts). Nothing here comes from the SDK:
@@ -118,6 +132,8 @@ src/lib/vault-reads.ts                 on-chain vault metadata and positions (wa
 src/lib/vault-history.ts               server-side daily share price, TVL and price history
 src/lib/vault-activity.ts              server-side latest deposits and withdrawals, from vault events
 src/lib/wagmi.ts                       wagmi config: Base + Base Sepolia, injected connector, cookie SSR
+src/lib/visitor-country.ts             server-side visitor country from the host's geolocation header
+src/lib/region.tsx                     the visitor's country on the client; which campaigns restrict it
 src/app/                               pages: vault list, vault page, rewards; api/vaults/[slug]/history, api/activity
 src/components/                        UI; claim-controls.tsx holds the claim flow, tx-tracker.tsx follows deposits
 scripts/check-sdk.ts                   terminal check of the SDK reads against the configured API
