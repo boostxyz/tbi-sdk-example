@@ -55,6 +55,7 @@ Everything configurable is in [`src/config.ts`](src/config.ts). Each value can b
 | `NEXT_PUBLIC_BASE_RPC_URL` | unset | Fallback Base RPC. Base's public RPC is used first for vault reads, deposits and the chart history; requests it rate-limits or fails go here, so a paid RPC only carries the overflow. It must serve state at old blocks (archive) for the charts |
 | `NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL` | unset | Fallback Base Sepolia RPC, used the same way, for waiting on claim receipts |
 | `BASE_LOGS_RPC_URL` | `https://base-rpc.publicnode.com` | Server-only. Base RPC for the activity feed's `eth_getLogs` (Base's public RPC refuses log queries). It must serve 50,000-block ranges |
+| `CLAIM_RELAYER_PRIVATE_KEY` | unset | Server-only. Key of a wallet funded with Base Sepolia ETH that sends claims for wallets without gas (see [Claims without gas](#claims-without-gas)). Unset, those wallets get "Claims without gas aren't set up on this server." |
 | `DEV_VISITOR_COUNTRY` | unset | `pnpm dev` only: the visitor's country (e.g. `US`), standing in for the host's geolocation header, which a local server doesn't get. Ignored in production builds |
 
 The vault list is `VAULTS` in the same file: an address, a display name, a chain and how withdrawals work. Nothing else is hardcoded. The underlying asset and its symbol and decimals, and the share token's symbol and decimals, are read from the chain (`asset()`, `symbol()`, `decimals()`), and each vault's campaign is found in SDK data. To swap in other ERC-4626 vaults, edit that list. `withdraw` is one of:
@@ -77,6 +78,7 @@ The SDK is framework-agnostic. The app wraps its calls in TanStack Query hooks a
 | `claim.simulate`, `claim` | [`claim-controls.tsx`](src/components/claim-controls.tsx) `ClaimButton` | Claim one vault's rewards; the click dry-runs the claim before sending it, and a claim that would revert stops with its reason |
 | `claimAll.simulate`, `claimAll({ ids })` | `ClaimButton` | The same for a vault with more than one campaign (an ended one and a live one) |
 | `claimAll.simulate`, `claimAll({ chainId })` | `ClaimAllButton` | Claim everything claimable on a reward chain in one Multicall3 transaction |
+| `claims.build(address, { chainId, ids })` | [`api/claims/relay/route.ts`](src/app/api/claims/relay/route.ts) | Server-side: the claim transaction for a wallet without gas, which this app's relayer sends and pays for |
 | `forwarder.quoteDeposit` | [`routed-deposit.tsx`](src/components/routed-deposit.tsx) | Prices a deposit paid with another token as the user types: what it deposits, price impact, route fee |
 | `forwarder.buildRoutedDeposit` | `RoutedDeposit` | Builds that deposit fresh on click: an approval when needed, then one transaction that swaps and deposits for the user |
 | `rewards.thirdParty(address)` | `useThirdPartyRewards`, [`vault-incentives.tsx`](src/components/vault-incentives.tsx) | The wallet's rewards from the vaults' own incentive program, per token: claimable now and pending. Matched to the vaults' `incentiveRewards` by chain and token address |
@@ -96,6 +98,16 @@ A few things worth copying:
 - Vault incentives (`incentiveRewards`, `rewards.thirdParty`) are kept apart from the Rabbithole rewards: another payer, claimed on Base rather than the reward chain, with amounts per token across everything the wallet earned in it rather than per vault, and no USD price. The section shows only the tokens the vaults list, and only when the wallet holds one of those vaults or has earned one.
 - Attribution: the client's `refId` tags the SDK's claim transactions (`claim`, `claimAll`) with `rabbithole:sdk-demo` on its own, and the vault's own deposit appends `attributionDataSuffix(refId)` to its calldata ([`position-panel.tsx`](src/components/position-panel.tsx)), so Rabbithole can count both on-chain. A deposit paid with another token is the aggregator's transaction and carries no tag; approvals aren't tagged either.
 - The SDK returns `bigint` amounts and `Date`s. They live in TanStack Query's in-memory cache only; nothing is persisted, so no bigint serializer is needed.
+
+## Claims without gas
+
+Claims are made on Base Sepolia, and a wallet with next to no Base Sepolia ETH (under 0.00001) can't pay the gas. For those wallets the same claim button has this app's server send the claim instead ([`src/lib/relay-claim.ts`](src/lib/relay-claim.ts), [`api/claims/relay/route.ts`](src/app/api/claims/relay/route.ts)); the button looks and behaves the same either way.
+
+- The TBI Manager pays the rewarded address whoever sends the claim, so the relayer can only ever deliver rewards to their owner.
+- The server builds the claim with `tbi.claims.build`, tagged with the app's refId like the wallet's own claims, dry-runs it from the relayer, then sends it and returns the hash. The client waits for the receipt and shows the claim like any other.
+- Limits: 5 claims per wallet per UTC day, and 0.01 ETH of gas per day in all. They're kept in the server's memory, so a restart resets them and each serverless instance keeps its own: fine for a demo few people use. Claims are refused for a visitor from a restricted country, as in the UI.
+
+To turn it on, create a wallet for the relayer (`cast wallet new`), fund it with a little Base Sepolia ETH, and set `CLAIM_RELAYER_PRIVATE_KEY` in `.env.local` and on the host.
 
 ## Restricted countries
 
@@ -137,8 +149,10 @@ src/lib/vault-history.ts               server-side daily share price, TVL and pr
 src/lib/vault-activity.ts              server-side latest deposits and withdrawals, from vault events
 src/lib/wagmi.ts                       wagmi config: Base + Base Sepolia, injected connector, cookie SSR
 src/lib/visitor-country.ts             server-side visitor country from the host's geolocation header
-src/lib/region.tsx                     the visitor's country on the client; which campaigns restrict it
-src/app/                               pages: vault list, vault page, rewards; api/vaults/[slug]/history, api/activity
+src/lib/region.tsx                     the visitor's country on the client
+src/lib/restrictions.ts                whether a campaign restricts a country
+src/lib/relay-claim.ts                 when a claim goes through this app's relayer, and the call to it
+src/app/                               pages: vault list, vault page, rewards; api/vaults/[slug]/history, api/activity, api/claims/relay
 src/components/                        UI; claim-controls.tsx holds the claim flow, tx-tracker.tsx follows deposits
 scripts/check-sdk.ts                   terminal check of the SDK reads against the configured API
 ```

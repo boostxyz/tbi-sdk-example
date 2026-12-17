@@ -5,7 +5,8 @@ import { useConnection } from "wagmi";
 import { VAULTS } from "@/config";
 import { formatBpsShort, formatRelative } from "@/lib/format";
 import { useCampaigns } from "@/lib/queries";
-import { restrictsVisitor, useVisitorCountry } from "@/lib/region";
+import { useVisitorCountry } from "@/lib/region";
+import { restrictsVisitor } from "@/lib/restrictions";
 import { rewardsSeason } from "@/lib/rewards-season";
 import { useNow } from "@/lib/use-now";
 

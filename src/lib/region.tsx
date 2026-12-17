@@ -2,6 +2,7 @@
 
 import type { Campaign } from "@boostxyz/tbi-sdk";
 import { createContext, type ReactNode, useContext } from "react";
+import { restrictsVisitor } from "./restrictions";
 
 const VisitorCountry = createContext<string | null>(null);
 
@@ -13,16 +14,6 @@ export function VisitorCountryProvider({ country, children }: { country: string 
 /** The visitor's ISO 3166-1 alpha-2 country, or `null` when the host doesn't say. */
 export function useVisitorCountry(): string | null {
   return useContext(VisitorCountry);
-}
-
-/**
- * Whether a campaign's rewards are kept from this visitor: only when their
- * country is known and the campaign lists it in `restrictedCountries`. A
- * visitor whose country is unknown is served, as the API serves them
- * Forwarder deposits.
- */
-export function restrictsVisitor(campaign: Campaign | undefined, country: string | null): boolean {
-  return !!campaign && country !== null && (campaign.metadata?.restrictedCountries.includes(country) ?? false);
 }
 
 /** Whether any of these campaigns restricts the current visitor (see `restrictsVisitor`). */

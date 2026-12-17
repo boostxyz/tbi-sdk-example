@@ -4,7 +4,7 @@ import type { Campaign, Claimability, TbiClaimAllSimulationResult } from "@boost
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Hex, WalletClient } from "viem";
-import { useConfig, useConnection } from "wagmi";
+import { useBalance, useConfig, useConnection } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
 import { campaignKey } from "@/lib/campaigns";
 import { asAppChainId } from "@/lib/chains";
@@ -12,6 +12,7 @@ import { type ClaimLine, claimMutationKey, refreshRewards, type SentClaim } from
 import { formatToken, unixToDate } from "@/lib/format";
 import type { CampaignRewardSummary } from "@/lib/queries";
 import { useRegionRestricted } from "@/lib/region";
+import { relayClaim, shouldRelay } from "@/lib/relay-claim";
 import type { RewardGroup } from "@/lib/reward-groups";
 import { tbi } from "@/lib/tbi";
 import { useOnChain } from "@/lib/use-on-chain";
@@ -79,20 +80,26 @@ interface ClaimPreview {
 interface ClaimCalls {
   simulate: (walletClient: WalletClient) => Promise<ClaimPreview>;
   send: (walletClient: WalletClient) => Promise<Hex>;
+  /** Has this app's server send the same claim and pay its gas (`relayClaim`). */
+  relay: () => Promise<{ hash: Hex; lines: readonly ClaimLine[] }>;
 }
 
 /**
  * A claim run from one click: switch the wallet to the reward chain if it is
  * on another one, dry-run the claim with the SDK's `simulate` so one that
  * would revert stops with its reason before the wallet asks to sign, send it,
- * and wait for the receipt. It runs under {@link claimMutationKey}, so the
- * confirmed claim is in the mutation cache for `usePendingClaims` to find.
+ * and wait for the receipt. A wallet with next to no ETH on the reward chain
+ * (`shouldRelay`) has the claim sent by this app's server instead, which pays
+ * the gas; the button looks the same either way. It runs under
+ * {@link claimMutationKey}, so the confirmed claim is in the mutation cache
+ * for `usePendingClaims` to find.
  */
 function useClaimFlow(rewardChainId: number) {
   const config = useConfig();
   const queryClient = useQueryClient();
   const { address } = useConnection();
   const { needsSwitch, walletClient } = useOnChain(rewardChainId);
+  const gas = useBalance({ address, chainId: asAppChainId(rewardChainId), query: { enabled: !!address } });
   const [step, setStep] = useState<ClaimStep>("check");
   const [justClaimed, setJustClaimed] = useState<SentClaim | null>(null);
   useEffect(() => {
@@ -104,19 +111,27 @@ function useClaimFlow(rewardChainId: number) {
     mutationKey: claimMutationKey(address),
     gcTime: 30 * 60_000,
     mutationFn: async (calls: ClaimCalls): Promise<SentClaim> => {
-      setStep(needsSwitch ? "switch" : "check");
-      const client = await walletClient();
-      setStep("check");
-      const preview = await calls.simulate(client);
-      if (!preview.willSucceed || preview.lines.length === 0) {
-        throw new Error(`Can't claim: ${preview.revertReason ?? "nothing to claim"}`);
+      let hash: Hex;
+      let lines: readonly ClaimLine[];
+      if (shouldRelay(rewardChainId, gas.data?.value)) {
+        setStep("confirm");
+        ({ hash, lines } = await calls.relay());
+      } else {
+        setStep(needsSwitch ? "switch" : "check");
+        const client = await walletClient();
+        setStep("check");
+        const preview = await calls.simulate(client);
+        if (!preview.willSucceed || preview.lines.length === 0) {
+          throw new Error(`Can't claim: ${preview.revertReason ?? "nothing to claim"}`);
+        }
+        setStep("sign");
+        hash = await calls.send(client);
+        lines = preview.lines;
       }
-      setStep("sign");
-      const hash = await calls.send(client);
       setStep("confirm");
       const receipt = await waitForTransactionReceipt(config, { chainId: asAppChainId(rewardChainId)!, hash });
       if (receipt.status !== "success") throw new Error("The claim failed on-chain.");
-      return { chainId: rewardChainId, hash, lines: preview.lines, confirmedAt: Date.now() };
+      return { chainId: rewardChainId, hash, lines, confirmedAt: Date.now() };
     },
     onSuccess: (claim) => {
       setJustClaimed(claim);
@@ -220,11 +235,13 @@ export function ClaimButton({
                   return { willSucceed: result.willSucceed, revertReason: result.revertReason, lines };
                 },
                 send: async (walletClient) => (await tbi.claim({ walletClient, id: single, address })).hash,
+                relay: () => relayClaim(address, ids, summaries),
               }
             : {
                 simulate: async (walletClient) =>
                   claimAllPreview(await tbi.claimAll.simulate({ walletClient, address, ids }), summaries),
                 send: async (walletClient) => (await tbi.claimAll({ walletClient, address, ids })).hash,
+                relay: () => relayClaim(address, ids, summaries),
               },
         )
       }
@@ -283,6 +300,7 @@ export function ClaimAllButton({
           simulate: async (walletClient) =>
             claimAllPreview(await tbi.claimAll.simulate({ walletClient, address, chainId: rewardChainId }), summaries),
           send: async (walletClient) => (await tbi.claimAll({ walletClient, address, chainId: rewardChainId })).hash,
+          relay: () => relayClaim(address, undefined, summaries),
         })
       }
     />

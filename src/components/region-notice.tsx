@@ -3,7 +3,8 @@
 import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import { useConnection } from "wagmi";
 import { useCampaigns } from "@/lib/queries";
-import { countryName, restrictsVisitor, useVisitorCountry } from "@/lib/region";
+import { countryName, useVisitorCountry } from "@/lib/region";
+import { restrictsVisitor } from "@/lib/restrictions";
 import { Button } from "./ui";
 
 const ackKey = (country: string) => `vaults:region-notice:${country}`;
