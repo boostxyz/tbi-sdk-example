@@ -28,6 +28,7 @@ export const tbiKeys = {
   claimStatuses: (user: Address | undefined, ids: readonly CampaignId[]) =>
     ["tbi", "claim-statuses", user ?? null, ids.map(campaignKey)] as const,
   claimHistory: (user: Address | undefined) => ["tbi", "claim-history", user ?? null] as const,
+  thirdParty: (user: Address | undefined) => ["tbi", "third-party", user ?? null] as const,
   transaction: (chainId: number, hash: Hex) => ["tbi", "transaction", chainId, hash] as const,
 };
 
@@ -81,6 +82,20 @@ export function useUserRewards(user: Address | undefined) {
     queryFn: ({ signal }) => tbi.rewards.forUser(user!, { limit: 100 }, { signal }),
     enabled: !!user,
     refetchInterval: 60_000,
+  });
+}
+
+/**
+ * The wallet's rewards from other programs, as the vaults' own protocol
+ * serves them (`rewards.thirdParty`): per chain and claim contract, every
+ * token the wallet earned there, with claimable and pending amounts.
+ */
+export function useThirdPartyRewards(user: Address | undefined) {
+  return useQuery({
+    queryKey: tbiKeys.thirdParty(user),
+    queryFn: ({ signal }) => tbi.rewards.thirdParty(user!, { signal }),
+    enabled: !!user,
+    staleTime: 60_000,
   });
 }
 

@@ -17,6 +17,7 @@ import { RewardsCredit } from "./apy";
 import { ClaimAllButton, ClaimButton, nextUpdateText } from "./claim-controls";
 import { ClaimHistory } from "./claim-history";
 import { ErrorNote, Skeleton } from "./ui";
+import { VaultIncentives } from "./vault-incentives";
 import { VaultLogo } from "./vault-logo";
 
 function Amount({ raw, usd, token, tone }: { raw: bigint | null; usd: bigint | null; token: TokenMeta; tone?: "lime" }) {
@@ -270,6 +271,8 @@ export function RewardsDashboard({ watch }: { watch?: Address }) {
           )}
         </div>
       </section>
+
+      {loaded && <VaultIncentives address={address} campaigns={shown} summaries={summaries} readOnly={readOnly} />}
 
       <ClaimHistory address={address} campaigns={shown} />
     </div>

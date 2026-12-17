@@ -18,8 +18,12 @@ export const appConfig = {
   budget: getAddress(
     process.env.NEXT_PUBLIC_TBI_BUDGET || "0x0f83A8601C0fa459Fe693158668a90216A48E0B6",
   ),
-  /** Partner attribution id assigned by Rabbithole. Leave unset if you have none. */
-  refId: process.env.NEXT_PUBLIC_TBI_REF_ID || undefined,
+  /**
+   * Partner attribution id from Rabbithole: sent with every API call
+   * (`X-Boost-Ref-Id`) and appended to the transactions the app sends as the
+   * ERC-8021 code `rabbithole:<refId>`. `sdk-demo` is this demo's.
+   */
+  refId: process.env.NEXT_PUBLIC_TBI_REF_ID || "sdk-demo",
   /**
    * Optional fallback RPCs. Each chain's public RPC is used first, and the
    * requests it refuses (rate limits, outages) go to these (see `rpcTransport`).

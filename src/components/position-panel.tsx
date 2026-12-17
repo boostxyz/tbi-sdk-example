@@ -1,6 +1,6 @@
 "use client";
 
-import type { Campaign } from "@boostxyz/tbi-sdk";
+import { attributionDataSuffix, type Campaign } from "@boostxyz/tbi-sdk";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { type Address, formatUnits, type Hex } from "viem";
@@ -11,7 +11,7 @@ import {
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
-import { PAY_WITH, type PayToken, type VaultDefinition } from "@/config";
+import { appConfig, PAY_WITH, type PayToken, type VaultDefinition } from "@/config";
 import { erc20Abi, erc4626Abi } from "@/lib/abi";
 import { chainName } from "@/lib/chains";
 import { describeError } from "@/lib/errors";
@@ -122,7 +122,10 @@ function ExternalWithdraw({ vault }: { vault: VaultDefinition }) {
 /**
  * The protocol's own deposit: approve the vault's asset, then
  * `deposit(assets, receiver)`. Rabbithole is not involved; the campaign
- * picks up the share balance from chain events.
+ * picks up the share balance from chain events. The deposit's calldata ends
+ * in `attributionDataSuffix(refId)`, the ERC-8021 tag the SDK puts on its own
+ * transactions, so it can be traced to this app on-chain; the vault ignores
+ * the trailing bytes.
  */
 function DirectDeposit({
   vault,
@@ -235,6 +238,7 @@ function DirectDeposit({
                     abi: erc4626Abi,
                     functionName: "deposit",
                     args: [amount!, address as Address],
+                    dataSuffix: attributionDataSuffix(appConfig.refId),
                   },
                   {
                     onSuccess: (hash) => {
