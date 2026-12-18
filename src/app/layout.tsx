@@ -14,9 +14,14 @@ const display = Unbounded({ subsets: ["latin"], weight: ["500", "700", "800"], v
 const sans = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-plex-sans" });
 const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-jetbrains-mono" });
 
+const description =
+  "An example @boostxyz/tbi-sdk integration: vaults on Base with Rabbithole rewards on top, earned and claimed in the app.";
+
 export const metadata: Metadata = {
   title: { default: "Vaults", template: "%s · Vaults" },
-  description: "Vaults on Base with extra rewards for holders.",
+  description,
+  openGraph: { title: "Vaults: a Rabbithole SDK example", description, siteName: "Vaults", type: "website" },
+  twitter: { card: "summary_large_image", title: "Vaults: a Rabbithole SDK example", description },
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
