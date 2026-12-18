@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@boostxyz/tbi-sdk':
-        specifier: file:vendor/boostxyz-tbi-sdk-0.4.1.tgz
-        version: file:vendor/boostxyz-tbi-sdk-0.4.1.tgz(viem@2.58.13(typescript@5.9.3)(zod@4.6.7))
+        specifier: 0.5.2
+        version: 0.5.2(viem@2.58.13(typescript@5.9.3)(zod@4.6.7))
       '@tanstack/react-query':
         specifier: 5.108.7
         version: 5.108.7(@types/react@19.3.4)(react@19.3.1)
@@ -143,9 +143,8 @@ packages:
     resolution: {integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==}
     engines: {node: '>=6.9.0'}
 
-  '@boostxyz/tbi-sdk@file:vendor/boostxyz-tbi-sdk-0.4.1.tgz':
-    resolution: {integrity: sha512-1BA6npF0RQD1W2df+v5NKFeisih1nIdi/ILQTrjuoL7dZULbZsQqLSXRaIyMuN7hQIETxH57zsbcF0UBAeU15w==, tarball: file:vendor/boostxyz-tbi-sdk-0.4.1.tgz}
-    version: 0.4.1
+  '@boostxyz/tbi-sdk@0.5.2':
+    resolution: {integrity: sha512-mRWHVxOmw3rvJ6MGPKIzgXNxt4RJDNYhM5BISEpgVHqTZWtVUV47Ozv5anFTZkfKLq1QgJbpJWBsCO8+86BtxA==}
     peerDependencies:
       viem: '>=2.21.3 <3'
 
@@ -2702,7 +2701,7 @@ snapshots:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
 
-  '@boostxyz/tbi-sdk@file:vendor/boostxyz-tbi-sdk-0.4.1.tgz(viem@2.58.13(typescript@5.9.3)(zod@4.6.7))':
+  '@boostxyz/tbi-sdk@0.5.2(viem@2.58.13(typescript@5.9.3)(zod@4.6.7))':
     dependencies:
       viem: 2.58.13(typescript@5.9.3)(zod@4.6.7)
 

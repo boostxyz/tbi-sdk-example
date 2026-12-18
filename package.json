@@ -12,7 +12,7 @@
     "check:sdk": "tsx scripts/check-sdk.ts"
   },
   "dependencies": {
-    "@boostxyz/tbi-sdk": "file:vendor/boostxyz-tbi-sdk-0.4.1.tgz",
+    "@boostxyz/tbi-sdk": "0.5.2",
     "@tanstack/react-query": "5.108.7",
     "next": "16.5.2",
     "react": "19.3.1",

@@ -159,11 +159,10 @@ scripts/check-sdk.ts                   terminal check of the SDK reads against t
 
 ## SDK version
 
-`package.json` installs the SDK from `vendor/boostxyz-tbi-sdk-0.4.1.tgz`, a pre-release build of what ships as `@boostxyz/tbi-sdk@0.5.0` (the version string inside it still reads 0.4.1). Once 0.5.0 is on npm, replace the dependency:
+`package.json` installs `@boostxyz/tbi-sdk` from npm, pinned to an exact version like every other dependency. To move to a newer release:
 
 ```bash
-pnpm add --save-exact @boostxyz/tbi-sdk@0.5.0
-rm -r vendor
+pnpm add --save-exact @boostxyz/tbi-sdk@<version>
 ```
 
 The SDK needs `viem` `>=2.21.3 <3` as a peer dependency.
