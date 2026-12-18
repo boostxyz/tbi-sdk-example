@@ -2,6 +2,8 @@
 
 "Vaults" is a fictional vault protocol that runs its own deposit flow into ERC-4626 vaults on Base and adds Rabbithole time-based incentives on top with [`@boostxyz/tbi-sdk`](https://www.npmjs.com/package/@boostxyz/tbi-sdk), the way a protocol adds an external rewards distributor: an extra APY shown on each vault, a page to see rewards earned, and claiming. You own the product and the deposit; Rabbithole pays extra rewards for holding your vault's shares.
 
+Live demo: [sdk-demo.rabbithole.gg](https://sdk-demo.rabbithole.gg), running on Rabbithole's staging campaigns.
+
 The vaults it lists are real ERC-4626 vaults on Base: four Superform SuperVaults (NVIDIA, Alphabet, Tesla and Apple), which take Coinbase tokenized stocks (NVDAc, GOOGLc, TSLAc, AAPLc). The app is not affiliated with Superform and does not use its branding. SuperVaults redeem asynchronously (ERC-7540), so this app only deposits; withdrawals link to each vault's page on Superform.
 
 What it shows:
